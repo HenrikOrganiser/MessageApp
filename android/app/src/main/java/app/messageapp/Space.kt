@@ -56,6 +56,18 @@ class Space(private val app: App, val name: String) {
     val picked = MutableStateFlow<List<Uri>>(emptyList())
     val pickedFiles = MutableStateFlow<List<PickedFile>>(emptyList())
 
+    /** Text shared from another app, until the chat has put it in the message field. */
+    val sharedText = MutableStateFlow<String?>(null)
+
+    /** Puts what another app shared in the chat, ready to be sent. Returns what the person needs to know, if anything. */
+    fun take(s: Shared): String? {
+        val room = picked.value.size + s.photos.size <= Share.MOST && pickedFiles.value.size + s.files.size <= Share.MOST
+        picked.update { (it + s.photos).distinct().take(Share.MOST) }
+        pickedFiles.update { (it + s.files).distinctBy { f -> f.uri }.take(Share.MOST) }
+        sharedText.value = s.text
+        return s.problem ?: if (room) null else "Only ${Share.MOST} can be sent at a time, so some were left out."
+    }
+
     /** The voice message being recorded, or waiting to be sent. */
     val recorder = Recorder(app)
 

@@ -10,7 +10,11 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -53,6 +57,12 @@ class App : Application() {
         SyncWorker.schedule(this)
         scope.launch { Camera.tidy(this@App); Recorder.tidy(this@App); Files.tidy(this@App) }
         Push.start(this)
+        @OptIn(ExperimentalCoroutinesApi::class)
+        scope.launch(Dispatchers.IO) {
+            combine(main.phase, test.flatMapLatest { it?.phase ?: flowOf(null) }) { _, _ -> }.collect {
+                runCatching { Share.publish(this@App) }.onFailure { Log.w("share", "not offered: ${it.javaClass.simpleName}") }
+            }
+        }
         // What a notification may show depends on whether the phone is locked.
         registerReceiver(object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
@@ -63,6 +73,9 @@ class App : Application() {
             addAction(Intent.ACTION_USER_PRESENT)
         }, RECEIVER_NOT_EXPORTED)
     }
+
+    /** Shared from another app, until it is clear which chat it is for. */
+    val incoming = MutableStateFlow<Shared?>(null)
 
     fun spaces(): List<Space> = listOfNotNull(main, test.value)
 

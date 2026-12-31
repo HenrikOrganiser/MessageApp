@@ -26,6 +26,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.withContext
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PrimaryTabRow
@@ -104,6 +110,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         savedInstanceState?.getStringArray("shot")?.let { (path, name) -> shot = File(path) to name }
         wanted = intent.getStringExtra("space")
+        if (savedInstanceState == null) takeShared(intent)
         setContent {
             AppTheme {
                 Surface(Modifier.fillMaxSize()) {
@@ -116,6 +123,18 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         wanted = intent.getStringExtra("space")
+        takeShared(intent)
+    }
+
+    private fun takeShared(intent: Intent) {
+        // Opened again from the list of recent apps, Android repeats what was shared before.
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        if (intent.action != Intent.ACTION_SEND && intent.action != Intent.ACTION_SEND_MULTIPLE) return
+        lifecycleScope.launch {
+            val shared = withContext(Dispatchers.IO) { runCatching { Share.read(this@MainActivity, intent) }.getOrNull() }
+            if (shared != null) app.incoming.value = shared
+            else Toast.makeText(this@MainActivity, "What was shared can’t be read.", Toast.LENGTH_LONG).show()
+        }
     }
 
     override fun onStart() {
@@ -207,6 +226,29 @@ private fun Home(app: App, wanted: String?, camera: (Space) -> Unit, opened: () 
         hadTest = test != null
     }
     val space = test?.takeIf { chosen == "test" } ?: app.main
+
+    val incoming by app.incoming.collectAsState()
+    incoming?.let { shared ->
+        val ready = listOfNotNull(app.main.takeIf { mainPhase == Phase.Ready }, test)
+        val context = LocalContext.current
+        fun give(to: Space) {
+            app.incoming.value = null
+            to.take(shared)?.let { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
+            chosen = to.name
+            settings = false
+        }
+        val target = ready.firstOrNull { it.name == shared.space } ?: ready.singleOrNull()
+        if (target != null || ready.isEmpty()) LaunchedEffect(shared) {
+            if (target != null) return@LaunchedEffect give(target)
+            app.incoming.value = null
+            Toast.makeText(context, "Set up the chat first, and then share it again.", Toast.LENGTH_LONG).show()
+        } else AlertDialog(
+            { app.incoming.value = null },
+            title = { Text("Who is it for?") },
+            text = { Column { for (s in ready) TextButton({ give(s) }, Modifier.fillMaxWidth()) { Text(s.otherName) } } },
+            confirmButton = { TextButton({ app.incoming.value = null }) { Text("Cancel") } },
+        )
+    }
 
     val askNotify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     val ready = mainPhase == Phase.Ready || test != null

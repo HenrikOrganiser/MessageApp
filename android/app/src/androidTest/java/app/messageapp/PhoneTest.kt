@@ -2,6 +2,7 @@ package app.messageapp
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.content.Intent
 import android.net.Uri
 import android.provider.MediaStore
 import androidx.test.platform.app.InstrumentationRegistry
@@ -75,6 +76,35 @@ class PhoneTest {
     }
 
     /** Two phones with a real server; see the README for how to start it. */
+    @Test fun sharedFromOtherApps() {
+        fun add(name: String, mime: String, bytes: ByteArray) = app.contentResolver.insert(
+            MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+            android.content.ContentValues().apply { put("_display_name", name); put("mime_type", mime) },
+        )!!.also { uri -> app.contentResolver.openOutputStream(uri)!!.use { it.write(bytes) } }
+        val photo = add("made up.jpg", "image/jpeg", File(picture(300, 200).path!!).readBytes())
+        val video = add("made up.mp4", "video/mp4", ByteArray(2000))
+        val large = add("large.mp4", "video/mp4", ByteArray(50_000_001))
+        try {
+            val many = Intent(Intent.ACTION_SEND_MULTIPLE).setType("*/*").putExtra(Intent.EXTRA_SHORTCUT_ID, "test")
+                .putParcelableArrayListExtra(Intent.EXTRA_STREAM, arrayListOf(photo, video, large))
+            val got = Share.read(app, many)!!
+            assertEquals(listOf(photo), got.photos)
+            assertEquals(listOf("made up.mp4"), got.files.map { it.name })
+            assertEquals("test", got.space)
+            assertTrue(got.problem!!, got.problem.contains("50.0 MB"))
+            val link = Share.read(app, Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, " https://example.com "))!!
+            assertEquals("https://example.com" to null, link.text to link.problem)
+            // Another app can't make this app give away its own files.
+            val own = Camera.uri(app, Camera.newFile(app).also { it.writeBytes(ByteArray(9)) })
+            for (bad in listOf(own, Uri.fromFile(app.folder("main")), Uri.parse("content://0@${own.authority}${own.path}"))) {
+                val r = Share.read(app, Intent(Intent.ACTION_SEND).setType("image/jpeg").putExtra(Intent.EXTRA_STREAM, bad))!!
+                assertTrue(r.photos.isEmpty() && r.files.isEmpty() && r.problem != null)
+            }
+        } finally {
+            listOf(photo, video, large).forEach { app.contentResolver.delete(it, null, null) }
+        }
+    }
+
     @Test fun twoPhones() {
         val code = InstrumentationRegistry.getArguments().getString("code")
         assumeTrue("no server", code != null)
@@ -110,10 +140,13 @@ class PhoneTest {
         assertArrayEquals(small.full, a.photoBytes(got.photo!!, false))
         assertTrue(a.photoBytes(got.photo, true).size < small.full.size)
 
-        // Original: exactly the same file.
+        // Original: the same photo in full, only without the place.
         val file = File(uri.path!!).readBytes()
         val big = Photos.prepare(app, uri, true)
-        assertArrayEquals(file, big.full)
+        assertEquals(3000 to 2000, android.media.ExifInterface(big.full.inputStream()).run { getAttributeInt("ImageWidth", 0) to getAttributeInt("ImageLength", 0) })
+        assertTrue(big.full.size > file.size * 9 / 10)
+        assertTrue(android.media.ExifInterface(file.inputStream()).getAttribute("GPSLatitude") != null)
+        assertEquals(null, android.media.ExifInterface(big.full.inputStream()).getAttribute("GPSLatitude"))
         b.sendPhoto(big, true)
         waitFor("original") { a.theirs().any { it.photo?.original == true } }
 

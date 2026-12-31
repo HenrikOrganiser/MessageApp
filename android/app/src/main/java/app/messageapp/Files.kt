@@ -1,6 +1,7 @@
 package app.messageapp
 
 import android.content.ClipData
+import android.content.ComponentName
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -28,7 +29,7 @@ enum class Way { Open, Share, OneDrive }
 
 /** Files other than photos and voice messages. They are sent exactly as they are. */
 object Files {
-    private const val LIMIT = 50_000_000
+    const val LIMIT = 50_000_000
     private const val DAY = 24 * 60 * 60 * 1000L
 
     /** The message continues a sentence that starts with the file's name. */
@@ -94,6 +95,7 @@ object Files {
         send.clipData = ClipData.newRawUri(f.name, uri)
         // OneDrive then asks which folder to put it in.
         return if (way == Way.OneDrive) send.setPackage("com.microsoft.skydrive") else Intent.createChooser(send, null)
+            .putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(ComponentName(context, MainActivity::class.java)))
     }
 
     /** The other app may still be reading, so copies stay for a day. */

@@ -21,6 +21,13 @@ class Release(val version: String, val date: LocalDate, notes: List<String>) {
  */
 object ChangeNotes {
     val all = listOf(
+        release("0.7", "2026-12-31",
+            "Share from other apps: photos, videos, files, links and text. The app is in Android's share menu, and so is the person you write with. Android decides the order, and moves up those you use often.",
+            "What you share is put ready in the chat. Nothing is sent until you tap Send, and the Original switch works for photos as usual.",
+            "A video goes as a file of at most 50 MB, for now.",
+            "{To show the chat in the share menu, Android keeps the chat's name on this phone.}",
+            "The place is now removed from original photos that other apps share too. Videos and other files are left exactly as they are, so a video can show where it was taken.",
+        ),
         release("0.6", "2026-12-31",
             "Hide part of a message, or all of it: choose the text while you write and tap the crossed-out eye. For a message already in the chat, press and hold it and tap Hide text.",
             "Hidden text shows as dots on both phones. Tap it and use your fingerprint, or the phone's PIN, to read it. It is hidden again when you leave the chat.",
@@ -118,6 +125,7 @@ object DataNotes {
             "{New in 0.4} What you save to OneDrive or share is no longer encrypted by this app. The app you choose decides where it is stored.",
             "Photos you save go to your gallery as ordinary photos that aren't encrypted. If your gallery is backed up, they are too.",
             "{New in 0.4} Android keeps a picture of the app for the list of recent apps, unless Lock this app is on.",
+            "{New in 0.7} Android keeps the chat's name on this phone, to show it in the share menu.",
             "The test partner's chat is only on this phone. It is deleted when you switch it off.",
         ),
         DataPlace("Google and GitHub",

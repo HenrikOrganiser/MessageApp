@@ -30,9 +30,25 @@ object Camera {
     /** Photos that were never sent, for example because the phone was restarted. */
     fun tidy(context: Context) = folder(context).listFiles()?.filter { System.currentTimeMillis() - it.lastModified() > DAY }?.forEach { it.delete() }
 
+    private val placeNames by lazy { ExifInterface::class.java.fields.filter { it.name.startsWith("TAG_GPS") }.map { it.get(null) as String } }
+
+    /** The same photo, but without where it was taken. */
+    fun withoutPlace(context: Context, photo: ByteArray): ByteArray {
+        val found = runCatching { ExifInterface(photo.inputStream()).let { e -> placeNames.any { e.getAttribute(it) != null } } }.getOrDefault(false)
+        if (!found) return photo
+        val file = File.createTempFile("place", ".jpg", folder(context))
+        try {
+            file.writeBytes(photo)
+            removePlace(file)
+            return file.readBytes()
+        } finally {
+            file.delete()
+        }
+    }
+
     /** The camera may write down where the photo was taken. That is removed at once, so it is never sent, not even in an original. */
     fun removePlace(file: File) {
-        val names = ExifInterface::class.java.fields.filter { it.name.startsWith("TAG_GPS") }.map { it.get(null) as String }
+        val names = placeNames
         fun places() = ExifInterface(file.path).let { e -> names.filter { e.getAttribute(it) != null } }
         val clean = runCatching {
             if (places().isNotEmpty()) ExifInterface(file.path).apply { names.forEach { setAttribute(it, null) } }.saveAttributes()

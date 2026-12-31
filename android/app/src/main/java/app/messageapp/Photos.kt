@@ -26,20 +26,23 @@ object Photos {
 
     /** Reads a picked photo. Unless the original is wanted, it is made smaller, which also drops the place it was taken. */
     fun prepare(context: Context, uri: Uri, original: Boolean): Prepared {
-        val source = ImageDecoder.createSource(context.contentResolver, uri)
+        val source by lazy { ImageDecoder.createSource(context.contentResolver, uri) }
         if (!original) {
             val picture = decode(source, REDUCED)
             return Prepared(jpeg(picture, 85), jpeg(scale(picture, THUMB), 75), picture.width, picture.height, "image/jpeg")
         }
-        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: throw IOException("the photo can't be read")
+        val read = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: throw IOException("the photo can't be read")
+        // Android removes the place from photos chosen here, but not from all that other apps share.
+        val bytes = Camera.withoutPlace(context, read)
+        val mime = if (bytes !== read && bytes[0] == 0xFF.toByte()) "image/jpeg" else context.contentResolver.getType(uri) ?: "image/jpeg"
         var w = 0
         var h = 0
-        val small = ImageDecoder.decodeBitmap(source) { d, info, _ ->
+        val small = ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { d, info, _ ->
             w = info.size.width
             h = info.size.height
             fit(d, info, THUMB)
         }
-        return Prepared(bytes, jpeg(small, 75), w, h, context.contentResolver.getType(uri) ?: "image/jpeg")
+        return Prepared(bytes, jpeg(small, 75), w, h, mime)
     }
 
     private fun fit(d: ImageDecoder, info: ImageDecoder.ImageInfo, edge: Int) {

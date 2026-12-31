@@ -14,6 +14,7 @@ import android.os.PersistableBundle
 import android.view.WindowManager
 import androidx.activity.compose.LocalActivity
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import android.graphics.Bitmap
 import android.net.Uri
@@ -232,6 +233,21 @@ fun ChatScreen(space: Space, tabs: @Composable () -> Unit, onCamera: () -> Unit,
         if (resumed && seen.isNotEmpty()) withContext(Dispatchers.IO) { space.read(seen) }
         if (resumed) withContext(Dispatchers.IO) { space.reactionsSeen() }
     }
+    val sharedText by space.sharedText.collectAsState()
+    LaunchedEffect(sharedText) {
+        val more = sharedText ?: return@LaunchedEffect
+        space.sharedText.value = null
+        viewing = null
+        album = null
+        about = false
+        if (more.isEmpty()) return@LaunchedEffect
+        val all = if (field.text.isBlank()) more else field.text + "\n" + more
+        if (all.length > 20_000) say("The text is too long for one message, so it wasn’t added.")
+        else {
+            if (field.text.isBlank()) covered = emptyList()
+            field = TextFieldValue(all, TextRange(all.length))
+        }
+    }
     LaunchedEffect(space) { space.problems.collect { Toast.makeText(context, it, Toast.LENGTH_LONG).show() } }
     // Follow the conversation, unless the reader has scrolled up. My own messages always show.
     val newest = messages.firstOrNull()
@@ -381,6 +397,7 @@ fun ChatScreen(space: Space, tabs: @Composable () -> Unit, onCamera: () -> Unit,
                 if (text.isBlank() && picked.isEmpty() && pickedFiles.isEmpty()) FilledIconButton({ askMicrophone.launch(Manifest.permission.RECORD_AUDIO) }, Modifier.size(56.dp)) {
                     Icon(painterResource(R.drawable.ic_mic), "Record a voice message")
                 } else FilledIconButton({
+                    Share.used(context, space)
                     val words = text.trim()
                     val skipped = text.length - text.trimStart().length
                     val spans = covered.map { Span((it.start - skipped).coerceIn(0, words.length), (it.end - skipped).coerceIn(0, words.length)) }.filter { it.start < it.end }
