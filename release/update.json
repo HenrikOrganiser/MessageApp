@@ -1,0 +1,7 @@
+{
+  "versionCode": 3,
+  "versionName": "0.3",
+  "notes": "\u2022 Send voice messages: tap the microphone, speak, and tap Send. The cross throws the recording away. Drag in a voice message to hear a part again. Voice messages are encrypted on the phone and saved like photos.\n\u2022 Leaving the app stops the recording, but keeps what you have said. A recording is kept in the app only until you send it or throw it away.\n\u2022 Write voice to the test partner to get a little tune back.",
+  "file": "MessageApp-0.3.apk",
+  "sha256": "8b2f2594ac02c67421e0115baaa2ea48eab8d3dd5ee7168dc65f37a716d53be4"
+}

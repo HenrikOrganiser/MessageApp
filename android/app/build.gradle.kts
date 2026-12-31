@@ -17,10 +17,10 @@ android {
         targetSdk = 36
         versionCode = (findProperty("testVersion") as String?)?.toInt() ?: 3
         versionName = "0.3"
-        // The folder with update.json and the app file of the latest release.
+        // The folder with update.json and the app file of the latest version.
         buildConfigField(
             "String", "UPDATE_URL",
-            "\"${findProperty("updateUrl") ?: "https://github.com/HenrikOrganiser/MessageApp/releases/latest/download/"}\"",
+            "\"${findProperty("updateUrl") ?: "https://raw.githubusercontent.com/HenrikOrganiser/MessageApp/HEAD/release/"}\"",
         )
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

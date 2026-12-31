@@ -1,6 +1,7 @@
 /build/
 /data/
 *.apk
+!/release/*.apk
 *.aar
 *.jks
 *.keystore

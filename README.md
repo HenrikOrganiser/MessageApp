@@ -46,7 +46,7 @@ Set `APP_KEY_FILE` and `APP_KEY_PASSWORD` to sign the app. The key must never be
 
 ## Updates
 
-The app looks for a new version in the latest release of this repository, which holds the app file and an `update.json` made by `./release-files.sh`. Before it hands the file to Android, the app checks its hash, package name and version, and that it has the same signature as the installed app.
+The app looks for a new version in the folder `release` here, which holds the app file and an `update.json` made by `./release-files.sh`. Before it hands the file to Android, the app checks its hash, package name and version, and that it has the same signature as the installed app.
 
 ## Change notes and the data page
 

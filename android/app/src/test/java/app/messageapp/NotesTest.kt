@@ -50,7 +50,7 @@ class NotesTest {
         find("uses-permission android:name=\"android\\.permission\\.([A-Z_]+)", File("src/main/AndroidManifest.xml").readText()),
     )
 
-    @Test fun everyAddress() = assertEquals("github.com", find("\"https?://([a-z.-]+)", code + File("build.gradle.kts").readText()))
+    @Test fun everyAddress() = assertEquals("raw.githubusercontent.com", find("\"https?://([a-z.-]+)", code + File("build.gradle.kts").readText()))
 
     /**
      * Compares the page with the version before, kept in src/test/resources.
