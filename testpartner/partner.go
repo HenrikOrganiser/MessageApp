@@ -36,6 +36,8 @@ type state struct {
 	Cursor   uint64    `json:"cursor"`
 	Seq      int64     `json:"seq"`
 	Count    int       `json:"count"`
+	Hidden   string    `json:"hidden"` // the key for hidden text
+	Told     bool      `json:"told"`   // the phone has been sent its public half
 }
 
 // Partner is the pretend partner together with the pretend Pi.
@@ -75,6 +77,17 @@ func Start(dir string) (*Partner, error) {
 		return nil, err
 	default:
 		if err := json.Unmarshal(raw, &p.st); err != nil {
+			return nil, err
+		}
+	}
+	if p.st.Hidden == "" { // new, or made before version 0.6
+		if p.st.Hidden, err = core.NewHiddenKey(); err != nil {
+			return nil, err
+		}
+		if p.st.Card.Hidden, err = core.HiddenRecipient(p.st.Hidden); err != nil {
+			return nil, err
+		}
+		if err := p.save(); err != nil {
 			return nil, err
 		}
 	}
@@ -331,6 +344,12 @@ func (p *Partner) run() {
 			}
 			continue
 		}
+		if !p.tell() {
+			if !p.sleep(time.Second) {
+				return
+			}
+			continue
+		}
 		c := p.client()
 		events, next, err := c.Events(cursor, 20)
 		if err != nil {
@@ -344,7 +363,11 @@ func (p *Partner) run() {
 			if e.Device == c.Card.Device {
 				continue
 			}
-			if m, err := c.Open(e); err == nil && (m.Type == "text" || m.Type == "photo" || m.Type == "voice" || m.Type == "file") {
+			m, err := c.Open(e)
+			if err == nil && m.Type == "profile" {
+				p.learn(m.Card)
+			}
+			if err == nil && (m.Type == "text" || m.Type == "photo" || m.Type == "voice" || m.Type == "file") {
 				got = append(got, m)
 			}
 		}
@@ -361,6 +384,52 @@ func (p *Partner) run() {
 		p.save()
 		p.mu.Unlock()
 	}
+}
+
+// tell sends the partner's card once, with the key for hidden text.
+func (p *Partner) tell() bool {
+	p.mu.Lock()
+	told, card := p.st.Told, p.st.Card
+	p.mu.Unlock()
+	if told {
+		return true
+	}
+	if p.send(core.Message{Type: "profile", Card: &card}, client.Outgoing{Quiet: true}) != nil {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.st.Told = true
+	return p.save() == nil
+}
+
+// learn takes in the phone's new key for hidden text. The phone has signed it.
+func (p *Partner) learn(c *core.Card) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if c.Device == p.st.Peer.Device && c.Hidden != "" {
+		p.st.Peer.Hidden = c.Hidden
+		p.save()
+	}
+}
+
+func (p *Partner) sendHidden(text string, parts ...string) error {
+	list, err := json.Marshal(parts)
+	if err != nil {
+		return err
+	}
+	p.mu.Lock()
+	cards, err := json.Marshal([]core.Card{p.st.Card, p.st.Peer})
+	recovery := p.st.Recovery
+	p.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	hidden, err := core.SealHidden(string(cards), recovery, string(list))
+	if err != nil {
+		return p.sendText("I can't send hidden text yet. The phone needs a screen lock first.")
+	}
+	return p.send(core.Message{Type: "text", Text: text, Hidden: hidden}, client.Outgoing{})
 }
 
 func (p *Partner) answer(c *client.Client, got []*core.Message) bool {
@@ -399,7 +468,26 @@ func (p *Partner) answer(c *client.Client, got []*core.Message) bool {
 		}
 		return p.sendText(fmt.Sprintf("I got your file \"%s\", %d bytes.", last.Doc.Name, len(data))) == nil
 	}
+	if last.Hidden != "" {
+		p.mu.Lock()
+		key := p.st.Hidden
+		p.mu.Unlock()
+		raw, err := core.OpenHidden(key, last.Hidden)
+		if err != nil {
+			return p.sendText("Your hidden text arrived, but I couldn't open it: "+err.Error()) == nil
+		}
+		var parts []string
+		json.Unmarshal([]byte(raw), &parts)
+		n := 0
+		for _, s := range parts {
+			n += len([]rune(s))
+		}
+		return p.sendText(fmt.Sprintf("Your hidden text arrived and I could open it: %d characters. I won't repeat it here.", n)) == nil
+	}
 	words := strings.ToLower(last.Text)
+	if strings.Contains(words, "hidden") {
+		return p.sendHidden("The made-up door code is "+core.HiddenMark+". Tap the dots to see it.", fmt.Sprintf("%04d", rand.IntN(10000))) == nil
+	}
 	if strings.Contains(words, "voice") {
 		return p.sendVoice() == nil
 	}
@@ -434,6 +522,7 @@ var replies = []string{
 	"Press and hold this message to react to it. Write \"react\" and I'll react to yours.",
 	"Try a voice message: tap the microphone. Write \"voice\" and I'll send you a little tune.",
 	"Send me any file with the paperclip. Write \"PDF\" or \"file\" and I'll send you one.",
+	"Write \"hidden\" and I'll send you hidden text to open with your fingerprint.",
 	"Long messages work too. This one goes on for a while, so you can see how a longer text looks in the chat, how the lines break, and whether it's still easy to read on your phone.",
 }
 

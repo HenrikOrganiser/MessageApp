@@ -119,7 +119,7 @@ private fun Result(space: Space, m: Message, words: List<String>, go: () -> Unit
         Text(if (m.mine) "You" else space.otherName, style = MaterialTheme.typography.labelLarge)
         Text("${dayName(day(m.at))} ${time(m.at)}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    val text = Search.around(m.doc?.name ?: m.text, words)
+    val text = Search.around(m.doc?.name ?: Hidden.dots(m.text), words)
     Text(buildAnnotatedString {
         append(text)
         for (w in words) {

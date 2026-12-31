@@ -36,6 +36,7 @@ type Card struct {
 	Name   string `json:"n"`
 	Age    string `json:"a"`
 	Sign   string `json:"s"`
+	Hidden string `json:"h,omitempty"` // the public half of the key for hidden text
 }
 
 func parseIdentity(s string) (*age.X25519Identity, ed25519.PrivateKey, error) {
@@ -122,6 +123,11 @@ func (c Card) check() error {
 	}
 	if _, err := age.ParseX25519Recipient(c.Age); err != nil {
 		return errors.New("the code is not valid")
+	}
+	if c.Hidden != "" {
+		if _, err := age.ParseX25519Recipient(c.Hidden); err != nil {
+			return errors.New("the code is not valid")
+		}
 	}
 	_, err := c.signKey()
 	return err

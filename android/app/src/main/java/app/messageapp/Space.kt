@@ -1,5 +1,6 @@
 package app.messageapp
 
+import android.app.Activity
 import android.net.Uri
 import android.util.Base64
 import android.util.Log
@@ -82,6 +83,68 @@ class Space(private val app: App, val name: String) {
 
     private fun makeApi() = store["identity"]?.let { Api({ partner?.url() ?: store["url"]!! }, it, device) }
 
+    // --- Hidden text ---
+
+    private val lock = HiddenLock(app, name)
+
+    /** Makes the key for hidden text, if the phone has a screen lock and there is no working key yet. */
+    @Synchronized
+    private fun prepareHidden() {
+        if (store["identity"] == null || !lock.possible || (store["hidden"] != null && lock.works())) return
+        val key = Core.newHiddenKey()
+        val locked = lock.lock(key)
+        val card = myCard.put("h", Core.hiddenRecipient(key))
+        store.tx {
+            store["hidden"] = locked
+            store["card"] = card.toString()
+            store["cards"]?.let(::JSONArray)?.objects()?.let { all ->
+                store["cards"] = JSONArray(all.map { if (it.getString("d") == device) card else it }).toString()
+            }
+            // The other phone needs the public half. It comes signed by this phone.
+            if (phase.value == Phase.Ready) enqueue("profile", quiet = true) { put("card", card) }
+        }
+        if (phase.value == Phase.Ready) queued()
+    }
+
+    /** Why text can't be hidden right now, or null if it can. */
+    fun cantHide(): String? {
+        if (!lock.possible) return "Give this phone a screen lock first. Hidden text is opened with it."
+        runCatching { prepareHidden() }
+        if (!myCard.has("h")) return "Hidden text doesn’t work on this phone."
+        return if (JSONArray(cards).objects().all { it.has("h") }) null else "$otherName’s phone can’t open hidden text yet. It needs this version of the app, and a screen lock."
+    }
+
+    /** Asks for the fingerprint or PIN and returns the hidden parts, or null if the person changed their mind. */
+    suspend fun openHidden(activity: Activity, m: Message): List<String>? {
+        val key = lock.unlock(activity, store["hidden"] ?: throw IOException("The hidden text couldn’t be opened.")) ?: return null
+        return withContext(Dispatchers.Default) {
+            val parts = JSONArray(try { Core.openHidden(key, m.hidden!!) } catch (_: Exception) {
+                // For example sent before the screen lock was taken away and set again.
+                throw IOException("This text was locked for a key that this phone no longer has.")
+            })
+            List(parts.length()) { parts.getString(it) }
+        }
+    }
+
+    /** Hides parts of a message that was sent before, on both phones. */
+    fun hide(m: Message, spans: List<Span>) {
+        if (spans.isEmpty() || m.hidden != null || m.type != "text") return
+        store.tx {
+            enqueue("hide", true) { put("ids", JSONArray().put(m.id)).put("spans", JSONArray(spans.map { JSONObject().put("start", it.start).put("end", it.end) })) }
+            hideHere(m, spans)
+        }
+        queued()
+    }
+
+    /** Each phone takes the text from its own copy, so nobody can change what the other person wrote. */
+    private fun hideHere(m: Message, spans: List<Span>) {
+        if (m.hidden != null || spans.any { it.end > m.text.length }) return
+        val (text, parts) = Hidden.split(m.text, spans)
+        val card = JSONArray().put(myCard)
+        if (!myCard.has("h")) return
+        store.hide(m.id, text, Core.sealHidden(card.toString(), recovery, JSONArray(parts).toString()))
+    }
+
     private fun changed() = changes.update { it + 1 }
 
     private fun enter(p: Phase) {
@@ -105,6 +168,7 @@ class Space(private val app: App, val name: String) {
             store["url"] = s.getString("u").trimEnd('/')
             store["push"] = s.optJSONObject("f")?.toString()
         }
+        runCatching { prepareHidden() } // if it fails, it is tried again each time the app is opened
         api = makeApi()
         val card = myCard
         val body = JSONObject().put("code", s.getString("c")).put("person", card.getString("p")).put("age", card.getString("a")).put("sign", card.getString("s"))
@@ -188,6 +252,7 @@ class Space(private val app: App, val name: String) {
     fun destroy() {
         stopLive()
         partner?.stop()
+        lock.forget()
         store.close()
         dir.deleteRecursively()
     }
@@ -211,12 +276,14 @@ class Space(private val app: App, val name: String) {
         SyncWorker.now(app)
     }
 
-    fun sendText(text: String) {
+    fun sendText(written: String, spans: List<Span> = emptyList()) {
+        val (text, parts) = Hidden.split(written, spans)
+        val hidden = if (parts.isEmpty()) null else Core.sealHidden(cards, recovery, JSONArray(parts).toString())
         val id = Core.newID()
         val at = System.currentTimeMillis()
         store.tx {
-            val seq = enqueue("text", false, id, at) { put("text", text) }
-            store.insert(Message(id, true, device, seq, "text", text, at, Status.Waiting, null, false, false), null)
+            val seq = enqueue("text", false, id, at) { put("text", text); if (hidden != null) put("hidden", hidden) }
+            store.insert(Message(id, true, device, seq, "text", text, at, Status.Waiting, null, false, false, hidden = hidden), null)
         }
         queued()
     }
@@ -446,6 +513,7 @@ class Space(private val app: App, val name: String) {
     fun startLive() {
         if (live?.isActive == true) return
         live = app.scope.launch(Dispatchers.IO) {
+            launch { runCatching { prepareHidden() }.onFailure { Log.w("hidden", "no key: ${it.javaClass.simpleName}") } }
             launch { flushLoop() }
             launch { pullLoop() }
         }
@@ -601,7 +669,7 @@ class Space(private val app: App, val name: String) {
                 val voice = m.optJSONObject("voice")
                 val doc = m.optJSONObject("doc")
                 store.insert(
-                    Message(id, false, from, seq, m.getString("type"), m.optString("text"), e.getLong("at"), Status.Delivered, null, false, true),
+                    Message(id, false, from, seq, m.getString("type"), m.optString("text"), e.getLong("at"), Status.Delivered, null, false, true, hidden = m.optString("hidden").ifEmpty { null }),
                     photo?.toString(), voice?.toString(), doc?.toString(),
                 )
                 delivered += id
@@ -610,6 +678,16 @@ class Space(private val app: App, val name: String) {
                 if (photo != null) photoFrom(photo.toString()).let { p ->
                     fetch += p.thumbId
                     if (p.fullSize < AUTO_FETCH) fetch += p.fullId
+                }
+            }
+            "hide" -> store.message(ids.first())?.let { hideHere(it, m.getJSONArray("spans").objects().map { s -> Span(s.getInt("start"), s.getInt("end")) }) }
+            // A phone's new key for hidden text. Everything else on the card stays as it was when it was scanned.
+            "profile" -> m.getJSONObject("card").let { new ->
+                val all = JSONArray(cards).objects()
+                val old = all.firstOrNull { it.getString("d") == from }
+                if (old != null && new.has("h") && new.getString("a") == old.getString("a")) {
+                    old.put("h", new.getString("h"))
+                    store["cards"] = JSONArray(all).toString()
                 }
             }
             "reaction" -> store.message(ids.first())?.let { to ->

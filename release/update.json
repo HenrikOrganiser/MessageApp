@@ -1,7 +1,7 @@
 {
-  "versionCode": 5,
-  "versionName": "0.5",
-  "notes": "\u2022 Like or reply straight from the notification. On a locked phone you unlock it first. The buttons only show together with the message, so not while the notification just says New message.\n\u2022 Tap the name at the top of the chat to see all the photos. Swipe between them, and tap Show in chat to see what was written around one.\n\u2022 Search the messages on the same page. Tap one you find to go to it in the chat.",
-  "file": "MessageApp-0.5.apk",
-  "sha256": "600bcb2020bc49155dd7e76ec9d3444d95dcc5f012b395cff3f7334018c6a7e6"
+  "versionCode": 6,
+  "versionName": "0.6",
+  "notes": "\u2022 Hide part of a message, or all of it: choose the text while you write and tap the crossed-out eye. For a message already in the chat, press and hold it and tap Hide text.\n\u2022 Hidden text shows as dots on both phones. Tap it and use your fingerprint, or the phone's PIN, to read it. It is hidden again when you leave the chat.\n\u2022 Hidden text never shows in search, in notifications, in screenshots or in the list of recent apps.\n\u2022 Hidden text is encrypted twice. The key that opens it is kept in the phone's secure hardware, which asks for your fingerprint or PIN each time.\n\u2022 If the phone's screen lock is removed, hidden text from before then can't be opened on that phone any more.",
+  "file": "MessageApp-0.6.apk",
+  "sha256": "fe185061a5beae81c12cee91fd2a937f41a376049af97d0e583329d7ec23ed14"
 }

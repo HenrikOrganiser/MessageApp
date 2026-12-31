@@ -27,7 +27,7 @@ data class Doc(val fileId: String, val sha: String, val size: Long, val name: St
 data class Message(
     val id: String, val mine: Boolean, val device: String, val seq: Long, val type: String,
     val text: String, val at: Long, val status: Status, val photo: Photo?, val saved: Boolean, val unread: Boolean,
-    val reactions: List<Reaction> = emptyList(), val voice: Voice? = null, val doc: Doc? = null,
+    val reactions: List<Reaction> = emptyList(), val voice: Voice? = null, val doc: Doc? = null, val hidden: String? = null,
 ) {
     /** The files that go with it, the small one first. */
     val files get() = listOfNotNull(photo?.thumbId, photo?.fullId, voice?.fileId, doc?.fileId)
@@ -44,6 +44,7 @@ class Store(dir: File) {
         db = SQLiteDatabase.openOrCreateDatabase(File(dir, "chat.db"), "x'$key'".toByteArray(), null, null, null)
         db.enableWriteAheadLogging()
         db.execSQL("PRAGMA synchronous=FULL")
+        db.rawQuery("PRAGMA secure_delete=ON", null).use { it.moveToFirst() }
         if (db.version == 0) tx {
             db.execSQL("CREATE TABLE kv(k TEXT PRIMARY KEY, v TEXT NOT NULL)")
             db.execSQL(
@@ -75,6 +76,10 @@ class Store(dir: File) {
         if (db.version == 3) tx {
             db.execSQL("ALTER TABLE message ADD COLUMN doc TEXT")
             db.version = 4
+        }
+        if (db.version == 4) tx {
+            db.execSQL("ALTER TABLE message ADD COLUMN hidden TEXT")
+            db.version = 5
         }
     }
 
@@ -112,17 +117,17 @@ class Store(dir: File) {
     fun insert(m: Message, photoJson: String?, voiceJson: String? = null, docJson: String? = null) {
         db.insertWithOnConflict("message", null, ContentValues().apply {
             put("id", m.id); put("mine", m.mine); put("device", m.device); put("seq", m.seq); put("type", m.type)
-            put("text", m.text); put("at", m.at); put("status", m.status.name); put("photo", photoJson); put("voice", voiceJson); put("doc", docJson); put("unread", m.unread)
+            put("text", m.text); put("at", m.at); put("status", m.status.name); put("photo", photoJson); put("voice", voiceJson); put("doc", docJson); put("hidden", m.hidden); put("unread", m.unread)
         }, SQLiteDatabase.CONFLICT_IGNORE)
     }
 
     private fun message(c: Cursor) = Message(
         c.getString(0), c.getInt(1) == 1, c.getString(2), c.getLong(3), c.getString(4), c.getString(5), c.getLong(6),
         Status.valueOf(c.getString(7)), c.getString(8)?.let(::photoFrom), c.getInt(9) == 1, c.getInt(10) == 1,
-        voice = c.getString(11)?.let(::voiceFrom), doc = c.getString(12)?.let(::docFrom),
+        voice = c.getString(11)?.let(::voiceFrom), doc = c.getString(12)?.let(::docFrom), hidden = c.getString(13),
     )
 
-    private val columns = "id,mine,device,seq,type,text,at,status,photo,saved,unread,voice,doc"
+    private val columns = "id,mine,device,seq,type,text,at,status,photo,saved,unread,voice,doc,hidden"
 
     fun messages(limit: Int): List<Message> {
         val reactions = query("SELECT message,mine,emoji FROM reaction ORDER BY mine", row = ::reaction).groupBy { it.message }
@@ -177,8 +182,11 @@ class Store(dir: File) {
         if (to > now) db.execSQL("UPDATE message SET status=? WHERE id=?", arrayOf<Any>(to.name, id))
     }
 
+    fun hide(id: String, text: String, hidden: String) =
+        db.execSQL("UPDATE message SET text=?, hidden=? WHERE id=?", arrayOf<Any>(text, hidden, id))
+
     fun erase(id: String) {
-        db.execSQL("UPDATE message SET gone=1, text='', photo=NULL, voice=NULL, doc=NULL, unread=0 WHERE id=?", arrayOf<Any>(id))
+        db.execSQL("UPDATE message SET gone=1, text='', photo=NULL, voice=NULL, doc=NULL, hidden=NULL, unread=0 WHERE id=?", arrayOf<Any>(id))
         db.execSQL("DELETE FROM reaction WHERE message=?", arrayOf<Any>(id))
     }
 

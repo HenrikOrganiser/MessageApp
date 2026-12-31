@@ -22,7 +22,7 @@ const signContext = "messageapp/v1/message\n"
 
 // Message is the signed content of one message, receipt or other event.
 // Which fields are used depends on Type: text, photo, voice, file,
-// reaction, receipt, delete, saved or profile.
+// reaction, receipt, delete, hide, saved or profile.
 type Message struct {
 	V      int      `json:"v"`
 	Chat   string   `json:"chat"`
@@ -32,6 +32,8 @@ type Message struct {
 	Seq    int64    `json:"seq"`
 	At     int64    `json:"at"` // milliseconds since 1970
 	Text   string   `json:"text,omitempty"`
+	Hidden string   `json:"hidden,omitempty"` // text: what stands behind each HiddenMark
+	Spans  []Span   `json:"spans,omitempty"`  // hide: the parts to hide in a message that was sent before
 	Photo  *Photo   `json:"photo,omitempty"`
 	Voice  *Voice   `json:"voice,omitempty"`
 	Doc    *Doc     `json:"doc,omitempty"`
@@ -106,6 +108,10 @@ func recipients(cardsJSON, recovery string) ([]age.Recipient, error) {
 	if err != nil {
 		return nil, err
 	}
+	return recipientsOf(cards, recovery)
+}
+
+func recipientsOf(cards []Card, recovery string) ([]age.Recipient, error) {
 	if len(cards) == 0 {
 		return nil, errors.New("no device to encrypt to")
 	}
@@ -143,6 +149,20 @@ func (m *Message) check() error {
 	}
 	switch m.Type {
 	case "text", "saved":
+		if len(m.Hidden) > maxHidden {
+			return errors.New("the message is not valid")
+		}
+	case "hide":
+		if len(m.IDs) != 1 || len(m.Spans) == 0 || len(m.Spans) > 1000 {
+			return errors.New("the message is not valid")
+		}
+		end := 0
+		for _, s := range m.Spans {
+			if s.Start < end || s.End <= s.Start {
+				return errors.New("the message is not valid")
+			}
+			end = s.End
+		}
 	case "delete":
 		if len(m.Refs) == 0 {
 			return errors.New("the message is not valid")
@@ -297,6 +317,10 @@ func encrypt(cardsJSON, recovery string, plain []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	return encryptTo(rs, plain)
+}
+
+func encryptTo(rs []age.Recipient, plain []byte) ([]byte, error) {
 	var buf bytes.Buffer
 	buf.Grow(len(plain) + len(plain)/1024 + 2048)
 	w, err := age.Encrypt(&buf, rs...)

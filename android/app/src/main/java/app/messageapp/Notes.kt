@@ -21,6 +21,13 @@ class Release(val version: String, val date: LocalDate, notes: List<String>) {
  */
 object ChangeNotes {
     val all = listOf(
+        release("0.6", "2026-12-31",
+            "Hide part of a message, or all of it: choose the text while you write and tap the crossed-out eye. For a message already in the chat, press and hold it and tap Hide text.",
+            "Hidden text shows as dots on both phones. Tap it and use your fingerprint, or the phone's PIN, to read it. It is hidden again when you leave the chat.",
+            "Hidden text never shows in search, in notifications, in screenshots or in the list of recent apps.",
+            "{Hidden text is encrypted twice. The key that opens it is kept in the phone's secure hardware, which asks for your fingerprint or PIN each time.}",
+            "If the phone's screen lock is removed, hidden text from before then can't be opened on that phone any more.",
+        ),
         release("0.5", "2026-12-31",
             "Like or reply straight from the notification. On a locked phone you unlock it first. The buttons only show together with the message, so not while the notification just says New message.",
             "Tap the name at the top of the chat to see all the photos. Swipe between them, and tap Show in chat to see what was written around one.",
@@ -103,6 +110,7 @@ object DataNotes {
         ),
         DataPlace("On this phone",
             "An encrypted copy of the chat, and your choices in Settings. The phone's own backup doesn't include them.",
+            "{New in 0.6} Hidden text has a key of its own, which only opens with your fingerprint or the phone's PIN.",
             "A photo you take in the app is kept in the app's private storage until you send or remove it. If you do neither, it is deleted after a day or more.",
             "{New in 0.3} A voice message you record is kept in the app's private storage until you send it or throw it away. If the app is stopped before that, it is deleted the next time the app starts.",
             "{New in 0.4} When you open something in another app, share it or save it to OneDrive, a copy that isn't encrypted is kept in the app's private storage. It is deleted after a day or more. PDFs opened in the app leave no copy.",

@@ -157,6 +157,36 @@ func TestWholeConversation(t *testing.T) {
 		}
 	}
 
+	// Hidden text, both ways. The phone's key comes with its profile.
+	m8 := core.Message{ID: core.NewID(), Type: "text", Seq: 8, At: 8, Text: "hidden"}
+	me.Send(m8, client.Outgoing{})
+	if m := next("text"); m.Hidden != "" || !strings.Contains(m.Text, "screen lock") {
+		t.Fatal(m)
+	}
+	key, _ := core.NewHiddenKey()
+	me.Card.Hidden, _ = core.HiddenRecipient(key)
+	if err := me.Send(core.Message{ID: core.NewID(), Type: "profile", Seq: 9, At: 9, Card: &me.Card}, client.Outgoing{Quiet: true}); err != nil {
+		t.Fatal(err)
+	}
+	me.Send(core.Message{ID: core.NewID(), Type: "text", Seq: 10, At: 10, Text: "hidden"}, client.Outgoing{})
+	m := next("text")
+	parts, err := core.OpenHidden(key, m.Hidden)
+	if err != nil || len(parts) != 8 || strings.Count(m.Text, core.HiddenMark) != 1 || strings.Contains(m.Text, parts[2:6]) {
+		t.Fatal(m, parts, err)
+	}
+	cards, _ := json.Marshal([]core.Card{me.Card, s.Cards[0]})
+	hidden, err := core.SealHidden(string(cards), s.Recovery, `["12345","åä"]`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if one, _ := core.SealHidden(string(cards), s.Recovery, `["1"]`); len(one) != len(hidden) {
+		t.Fatal("the size tells how long the text is")
+	}
+	me.Send(core.Message{ID: core.NewID(), Type: "text", Seq: 11, At: 11, Text: "a" + core.HiddenMark + "b" + core.HiddenMark, Hidden: hidden}, client.Outgoing{})
+	if m := next("text"); !strings.Contains(m.Text, "7 characters") {
+		t.Fatal(m.Text)
+	}
+
 	// The app is closed and opened again.
 	p.Stop()
 	if p, err = Start(dir); err != nil {

@@ -179,6 +179,23 @@ class PhoneTest {
         b.like(hello.id)
         waitFor("liked") { a.mine().first { it.id == hello.id }.reactions.singleOrNull()?.emoji == "👍" }
 
+        // Hidden text: dots on both phones, and only the recovery key or a fingerprint opens it.
+        if (app.getSystemService(android.app.KeyguardManager::class.java).isDeviceSecure) {
+            waitFor("keys for hidden text") { a.cantHide() == null && b.cantHide() == null }
+            a.sendText("The door code is 4711 today", listOf(Span(17, 21)))
+            waitFor("hidden text") { b.theirs().any { it.hidden != null } }
+            val covered = b.theirs().first { it.hidden != null }
+            assertEquals("The door code is ${Hidden.MARK} today", covered.text)
+            assertEquals("[\"4711\"]", Core.openHidden(key, covered.hidden!!))
+            assertEquals(covered.text, a.mine().first { it.id == covered.id }.text)
+            assertEquals(0, b.search(listOf("4711")).size + a.search(listOf("4711")).size)
+            // Afterwards, by the one who received it.
+            b.hide(b.theirs().first { it.text.startsWith("ÅKA") }, listOf(Span(0, 3)))
+            waitFor("hidden afterwards") { a.mine().any { it.text == "${Hidden.MARK} skidor på fredag" } }
+            assertEquals("[\"ÅKA\"]", Core.openHidden(key, a.mine().first { it.text.endsWith("på fredag") }.hidden!!))
+            assertEquals(0, b.search(listOf("åka")).size + a.search(listOf("åka")).size)
+        } else assertTrue(a.cantHide()!!.contains("screen lock"))
+
         // The place is removed from photos taken in the app, and the rest is left alone.
         val shot = Camera.newFile(app).also { it.writeBytes(file) }
         assertTrue(android.media.ExifInterface(shot.path).getAttribute("GPSLatitude") != null)

@@ -39,7 +39,7 @@ class Notifier(private val app: App) {
             val last = unread.lastOrNull()
             val reaction = reactions.lastOrNull()
             val about = last?.id ?: reaction!!.let { it.message + it.emoji }
-            val key = "$about ${unread.size} $hide $showLocked"
+            val key = "$about ${last?.hidden != null} ${unread.size} $hide $showLocked"
             now[space.name] = key
             if (shown[space.name] == key) continue
             val isNew = shown[space.name]?.startsWith(about) != true
@@ -70,7 +70,7 @@ class Notifier(private val app: App) {
         "photo" -> "Photo"
         "voice" -> "Voice message"
         "file" -> "File: ${m.doc?.name}"
-        else -> m.text
+        else -> Hidden.dots(m.text)
     }
 
     /** A signal came, but the Pi couldn't be reached. */

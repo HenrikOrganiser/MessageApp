@@ -3,6 +3,7 @@
 A small Android app for private messages between two people, with its own server.
 
 - Text, photos, voice messages and other files, with search and receipts for delivered and read.
+- Parts of a message can be hidden, and then need a fingerprint or the phone's PIN to be read.
 - Everything is encrypted on the phones. The server stores and passes on what it can't read.
 - If the server is off, messages wait on the phone and are sent later.
 - The app file and this repository hold no names, addresses or keys. Those are added with QR codes when the phones are set up.
@@ -24,6 +25,7 @@ A small Android app for private messages between two people, with its own server
 - Devices trust only keys they have scanned from each other's screens. The server can't add its own.
 - Every call to the server is signed by a registered device. Everything else is refused.
 - On the phone, the database is encrypted with a key held by the phone's secure hardware. Photos are stored encrypted and opened in memory.
+- Hidden text is encrypted a second time inside the message, for a separate key on each phone and for the recovery key. The phone's secure hardware only unlocks that key after a fingerprint or the phone's PIN, once each time. A message hidden afterwards is locked by each phone from its own copy. The server still holds the message as it was first sent, encrypted like any other, so a restore must apply `hide`.
 - The wake-up signal through Firebase is empty.
 
 There is no forward secrecy: someone who gets a device's key or the recovery key, and the stored files, can read old messages. That is the price of a restore that needs only one key.
