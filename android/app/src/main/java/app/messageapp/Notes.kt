@@ -21,6 +21,10 @@ class Release(val version: String, val date: LocalDate, notes: List<String>) {
  */
 object ChangeNotes {
     val all = listOf(
+        release("0.8", "2026-12-31",
+            "Tap a web link in a message to open it. Press and hold works as before.",
+            "Links in hidden text stay hidden, and can't be tapped before the text has been opened.",
+        ),
         release("0.7", "2026-12-31",
             "Share from other apps: photos, videos, files, links and text. The app is in Android's share menu, and so is the person you write with. Android decides the order, and moves up those you use often.",
             "What you share is put ready in the chat. Nothing is sent until you tap Send, and the Original switch works for photos as usual.",

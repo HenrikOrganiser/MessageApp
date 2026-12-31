@@ -1,5 +1,17 @@
 package app.messageapp
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -42,14 +54,42 @@ class Cover(private val spans: List<Span>, private val colour: Color) : VisualTr
     override fun hashCode() = spans.hashCode()
 }
 
-/** The text of a message, with dots for what is hidden and hasn't been opened. */
+/** The text of a message, with dots for what is hidden and hasn't been opened, and links to tap. */
 @Composable
 fun MessageText(m: Message, parts: List<String>?, modifier: Modifier) {
-    if (m.hidden == null) return Text(m.text, modifier)
-    val (text, spans) = Hidden.shown(m.text, parts)
+    val (text, spans) = remember(m.text, parts) { Hidden.shown(m.text, parts) }
+    val links = remember(text, parts) { Links.find(text, if (parts == null) spans else emptyList()) }
+    val context = LocalContext.current
+    fun open(link: Span) = try {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Links.target(text.substring(link.start, link.end)))))
+    } catch (_: ActivityNotFoundException) {
+        Toast.makeText(context, "No app on this phone can open this link.", Toast.LENGTH_LONG).show()
+    }
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val shown = tinted(text, spans, MaterialTheme.colorScheme.secondaryContainer)
     Text(
-        tinted(text, spans, MaterialTheme.colorScheme.secondaryContainer),
-        if (parts != null) modifier else modifier.semantics { contentDescription = m.text.replace(Hidden.MARK.toString(), "hidden text") },
+        buildAnnotatedString {
+            append(shown)
+            for (l in links) addStyle(SpanStyle(textDecoration = TextDecoration.Underline), l.start, l.end)
+        },
+        // Only a short tap on a link is taken here. Everything else, such as press and hold, is for the message.
+        modifier.pointerInput(text, links) {
+            if (links.isNotEmpty()) awaitEachGesture {
+                val at = awaitFirstDown(requireUnconsumed = false).position
+                val l = layout ?: return@awaitEachGesture
+                val line = l.getLineForVerticalPosition(at.y)
+                if (at.y > l.size.height || at.x !in l.getLineLeft(line)..l.getLineRight(line)) return@awaitEachGesture
+                val letter = l.getOffsetForPosition(at)
+                val link = links.firstOrNull { letter in it.start..it.end } ?: return@awaitEachGesture
+                val up = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) { waitForUpOrCancellation() } ?: return@awaitEachGesture
+                up.consume()
+                open(link)
+            }
+        }.semantics {
+            if (m.hidden != null && parts == null) contentDescription = m.text.replace(Hidden.MARK.toString(), "hidden text")
+            if (links.isNotEmpty()) customActions = links.map { CustomAccessibilityAction("Open ${text.substring(it.start, it.end)}") { open(it); true } }
+        },
+        onTextLayout = { layout = it },
     )
 }
 

@@ -3,6 +3,7 @@
 A small Android app for private messages between two people, with its own server.
 
 - Text, photos, voice messages and other files, with search and receipts for delivered and read.
+- Web links in messages can be tapped.
 - Parts of a message can be hidden, and then need a fingerprint or the phone's PIN to be read.
 - Photos, videos, files and text can be shared to the chat from other apps. Nothing is sent before the person taps Send.
 - Everything is encrypted on the phones. The server stores and passes on what it can't read.
