@@ -38,6 +38,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.text.style.TextOverflow
+import android.content.ActivityNotFoundException
+import androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -133,6 +140,9 @@ private val previews = object : LruCache<String, Bitmap>(48 shl 20) {
     override fun sizeOf(key: String, value: Bitmap) = value.byteCount
 }
 
+/** PDFs that can't be shown, for example because they need a password. */
+private val noPreview: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
 @Composable
 fun ChatScreen(space: Space, tabs: @Composable () -> Unit, onCamera: () -> Unit, onSettings: () -> Unit) {
     val context = LocalContext.current
@@ -153,6 +163,13 @@ fun ChatScreen(space: Space, tabs: @Composable () -> Unit, onCamera: () -> Unit,
     var text by rememberSaveable(space.name) { mutableStateOf("") }
     val list = rememberLazyListState()
     val pick = rememberLauncherForActivityResult(PickMultipleVisualMedia(10)) { chosen -> space.picked.update { (it + chosen).distinct().take(10) } }
+    val pickedFiles by space.pickedFiles.collectAsState()
+    val pickFiles = rememberLauncherForActivityResult(OpenMultipleDocuments()) { chosen ->
+        scope.launch {
+            val more = withContext(Dispatchers.IO) { chosen.map { Files.describe(context, it) } }
+            space.pickedFiles.update { (it + more).distinctBy { f -> f.uri }.take(10) }
+        }
+    }
 
     val recording by space.recorder.state.collectAsState()
     val askMicrophone = rememberLauncherForActivityResult(RequestPermission()) { ok ->
@@ -179,17 +196,40 @@ fun ChatScreen(space: Space, tabs: @Composable () -> Unit, onCamera: () -> Unit,
 
     fun save(m: Message) = scope.launch {
         val said = try {
-            withContext(Dispatchers.IO) { space.saveToGallery(m) }
-            "Saved to your gallery"
+            withContext(Dispatchers.IO) { if (m.photo != null) space.saveToGallery(m) else space.saveToDownloads(m) }
+            if (m.photo != null) "Saved to your gallery" else "Saved in Downloads"
         } catch (e: Exception) {
             "Not saved: ${e.message}"
         }
         Toast.makeText(context, said, Toast.LENGTH_LONG).show()
     }
 
+    var opening by remember(space) { mutableStateOf<String?>(null) }
+    fun give(m: Message, way: Way) {
+        if (opening != null) return
+        opening = m.id
+        scope.launch {
+            try {
+                val intent = withContext(Dispatchers.IO) { Files.intent(context, m.id, space.plain(m), way) }
+                context.startActivity(intent)
+            } catch (_: ActivityNotFoundException) {
+                Toast.makeText(context, if (way == Way.OneDrive) "The OneDrive app isn’t on this phone." else "No app on this phone can open this file. You can still save it.", Toast.LENGTH_LONG).show()
+            } catch (_: java.io.IOException) {
+                Toast.makeText(context, "The file can’t be fetched right now.", Toast.LENGTH_LONG).show()
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                Toast.makeText(context, "The file couldn’t be opened.", Toast.LENGTH_LONG).show()
+            } finally {
+                opening = null
+            }
+        }
+    }
+
     viewing?.let { chosen ->
         val m = messages.firstOrNull { it.id == chosen.id } ?: chosen
-        PhotoScreen(space, m, { save(m) }) { viewing = null }
+        if (m.doc != null) PdfScreen(space, m.doc, { KeepButtons(m, { save(m) }) { give(m, it) } }, { give(m, Way.Open) }) { viewing = null }
+        else if (m.photo != null) PhotoScreen(space, m, { KeepButtons(m, { save(m) }) { give(m, it) } }) { viewing = null }
+        else viewing = null // deleted while it was open
         return
     }
 
@@ -200,7 +240,7 @@ fun ChatScreen(space: Space, tabs: @Composable () -> Unit, onCamera: () -> Unit,
             if (counts.second > 0) Note(if (counts.second == 1) "One message from ${space.otherName} is missing." else "${counts.second} messages from ${space.otherName} are missing.")
             LazyColumn(Modifier.weight(1f).fillMaxWidth(), list, reverseLayout = true, contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp)) {
                 if (preparing > 0) item("preparing") {
-                    Text(if (preparing == 1) "Preparing a photo…" else "Preparing $preparing photos…", Modifier.fillMaxWidth().padding(8.dp), textAlign = TextAlign.End, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Preparing…", Modifier.fillMaxWidth().padding(8.dp), textAlign = TextAlign.End, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 itemsIndexed(messages, { _, m -> m.id }) { i, m ->
                     Column(Modifier.fillMaxWidth()) {
@@ -208,7 +248,7 @@ fun ChatScreen(space: Space, tabs: @Composable () -> Unit, onCamera: () -> Unit,
                             Text(dayName(day(m.at)), Modifier.fillMaxWidth().padding(vertical = 12.dp), textAlign = TextAlign.Center, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         if (m.type == "problem") Note("A message arrived that couldn’t be checked, so it wasn’t opened.")
-                        else Bubble(space, m, { viewing = m }, { save(m) })
+                        else Bubble(space, m, opening == m.id, { viewing = m }, { give(m, it) }, { save(m) })
                     }
                 }
                 if (messages.size == limit) item("more") {
@@ -219,6 +259,7 @@ fun ChatScreen(space: Space, tabs: @Composable () -> Unit, onCamera: () -> Unit,
                 }
             }
             if (picked.isNotEmpty()) Picked(picked, original, { original = it }) { uri -> space.picked.update { it - uri }; Camera.forget(context, uri) }
+            if (pickedFiles.isNotEmpty()) PickedFiles(pickedFiles) { f -> space.pickedFiles.update { it - f } }
             recording?.let { r ->
                 RecordingBar(r, { space.recorder.discard() }) {
                     val taken = space.recorder.take()
@@ -247,17 +288,23 @@ fun ChatScreen(space: Space, tabs: @Composable () -> Unit, onCamera: () -> Unit,
                 OutlinedTextField(
                     text, { text = it.take(20_000) }, Modifier.weight(1f), placeholder = { Text("Message") }, maxLines = 6, shape = RoundedCornerShape(28.dp),
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                    trailingIcon = if (text.isNotBlank()) null else ({
+                        IconButton({ pickFiles.launch(arrayOf("*/*")) }) { Icon(painterResource(R.drawable.ic_attach), "Attach files", tint = MaterialTheme.colorScheme.primary) }
+                    }),
                 )
-                if (text.isBlank() && picked.isEmpty()) FilledIconButton({ askMicrophone.launch(Manifest.permission.RECORD_AUDIO) }, Modifier.size(56.dp)) {
+                if (text.isBlank() && picked.isEmpty() && pickedFiles.isEmpty()) FilledIconButton({ askMicrophone.launch(Manifest.permission.RECORD_AUDIO) }, Modifier.size(56.dp)) {
                     Icon(painterResource(R.drawable.ic_mic), "Record a voice message")
                 } else FilledIconButton({
                     val words = text.trim()
                     val photos = picked
                     val full = original
+                    val documents = pickedFiles
+                    space.pickedFiles.value = emptyList()
                     text = ""
                     space.picked.value = emptyList()
                     original = false // back to reduced after each send
                     if (photos.isNotEmpty()) space.sendPhotos(photos, full)
+                    if (documents.isNotEmpty()) space.sendFiles(documents)
                     if (words.isNotEmpty()) scope.launch(Dispatchers.IO) { space.sendText(words) }
                 }, Modifier.size(56.dp)) { Icon(painterResource(R.drawable.ic_send), "Send") }
             }
@@ -345,7 +392,40 @@ private fun Picked(uris: List<Uri>, original: Boolean, onOriginal: (Boolean) -> 
 }
 
 @Composable
-private fun Bubble(space: Space, m: Message, view: () -> Unit, save: () -> Unit) {
+private fun PickedFiles(files: List<PickedFile>, remove: (PickedFile) -> Unit) = Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+    Column(Modifier.fillMaxWidth().heightIn(max = 200.dp).verticalScroll(rememberScrollState()).padding(start = 16.dp, top = 4.dp, bottom = 4.dp)) {
+        for (f in files) Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(f.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+            if (f.size != null) Text(Files.size(f.size), Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            IconButton({ remove(f) }) { Icon(painterResource(R.drawable.ic_close), "Remove ${f.name}") }
+        }
+    }
+}
+
+@Composable
+private fun DocRow(space: Space, d: Doc, busy: Boolean) = Column(Modifier.width(260.dp)) {
+    if (d.isPdf) {
+        // The first page, once the file is on the phone.
+        val changes by space.changes.collectAsState()
+        val page by produceState(previews[d.fileId], d.fileId, if (previews[d.fileId] == null) changes else 0) {
+            if (value == null) value = withContext(Dispatchers.IO) {
+                if (d.fileId in noPreview || !space.has(d)) null
+                else runCatching { Pdf(space.docBytes(d)).use { it.page(0, 700) } }.onFailure { noPreview += d.fileId }.getOrNull()?.also { previews.put(d.fileId, it) }
+            }
+        }
+        page?.let { Image(it.asImageBitmap(), "First page", Modifier.fillMaxWidth().height(170.dp), alignment = Alignment.TopCenter, contentScale = ContentScale.Crop) }
+    }
+    Row(Modifier.padding(12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+        if (busy) CircularProgressIndicator(Modifier.size(24.dp)) else Icon(painterResource(R.drawable.ic_file), null)
+        Column {
+            Text(d.name, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
+            Text(Files.size(d.size), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun Bubble(space: Space, m: Message, opening: Boolean, view: () -> Unit, give: (Way) -> Unit, save: () -> Unit) {
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     var menu by remember { mutableStateOf(false) }
@@ -355,11 +435,11 @@ private fun Bubble(space: Space, m: Message, view: () -> Unit, save: () -> Unit)
         Box {
             Surface(
                 Modifier.widthIn(max = 300.dp).clip(bubbleShape(m.mine)).combinedClickable(
-                    onLongClickLabel = "More", onLongClick = { menu = true }, onClick = { if (m.photo != null) view() },
+                    onLongClickLabel = "More", onLongClick = { menu = true }, onClick = { if (m.photo != null || m.doc?.isPdf == true) view() else if (m.doc != null) give(Way.Open) },
                 ),
                 bubbleShape(m.mine), if (m.mine) colours.primaryContainer else colours.surfaceContainerHigh,
             ) {
-                if (m.photo != null) Preview(space, m.photo) else if (m.voice != null) VoiceRow(space, m, m.voice) else Text(m.text, Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
+                if (m.photo != null) Preview(space, m.photo) else if (m.voice != null) VoiceRow(space, m, m.voice) else if (m.doc != null) DocRow(space, m.doc, opening) else Text(m.text, Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
             }
             DropdownMenu(menu, { menu = false }) {
                 Row(Modifier.padding(horizontal = 8.dp)) {
@@ -375,7 +455,11 @@ private fun Bubble(space: Space, m: Message, view: () -> Unit, save: () -> Unit)
                         ) { Text(emoji, style = MaterialTheme.typography.titleLarge) }
                     }
                 }
-                if (m.photo != null) DropdownMenuItem({ Text(if (m.saved) "Save to gallery again" else "Save to gallery") }, { menu = false; save() })
+                if (m.doc != null) DropdownMenuItem({ Text("Open in another app") }, { menu = false; give(Way.Open) })
+                if (m.files.isNotEmpty()) {
+                    SaveChoices(m, { menu = false; save() }) { menu = false; give(it) }
+                    DropdownMenuItem({ Text("Share") }, { menu = false; give(Way.Share) })
+                }
                 if (m.type == "text") DropdownMenuItem({ Text("Copy") }, {
                     menu = false
                     scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Message", m.text))) }
@@ -401,18 +485,29 @@ private fun Bubble(space: Space, m: Message, view: () -> Unit, save: () -> Unit)
                 color = if (m.status == Status.Failed) colours.error else colours.onSurfaceVariant,
             )
             if (m.photo?.original == true) Text("· Original", style = MaterialTheme.typography.labelSmall, color = colours.onSurfaceVariant)
-            if (m.photo != null && !m.mine) SaveButton(m, save)
+            if (m.files.isNotEmpty() && !m.mine) KeepButtons(m, save, give)
         }
     }
 }
 
 private fun bubbleShape(mine: Boolean) = RoundedCornerShape(18.dp, 18.dp, if (mine) 4.dp else 18.dp, if (mine) 18.dp else 4.dp)
 
+/** Save, with a choice of where, and Share. */
 @Composable
-private fun SaveButton(m: Message, save: () -> Unit) {
-    var busy by remember(m.saved) { mutableStateOf(false) }
-    TextButton({ busy = true; save() }, enabled = !busy) { Text(if (m.saved) "Saved" else "Save") }
-    LaunchedEffect(busy) { if (busy) { kotlinx.coroutines.delay(4000); busy = false } }
+private fun KeepButtons(m: Message, save: () -> Unit, give: (Way) -> Unit) = Row {
+    var choosing by remember { mutableStateOf(false) }
+    Box {
+        TextButton({ choosing = true }) { Text(if (m.saved) "Saved" else "Save") }
+        DropdownMenu(choosing, { choosing = false }) { SaveChoices(m, { choosing = false; save() }) { choosing = false; give(it) } }
+    }
+    TextButton({ give(Way.Share) }) { Text("Share") }
+}
+
+@Composable
+private fun SaveChoices(m: Message, save: () -> Unit, give: (Way) -> Unit) {
+    val place = if (m.photo != null) "gallery" else "Downloads"
+    DropdownMenuItem({ Text(if (m.saved) "Save to $place again" else "Save to $place") }, save)
+    DropdownMenuItem({ Text("Save to OneDrive") }, { give(Way.OneDrive) })
 }
 
 private fun statusText(s: Status) = when (s) {
@@ -439,7 +534,7 @@ private fun Preview(space: Space, p: Photo) {
 }
 
 @Composable
-private fun PhotoScreen(space: Space, m: Message, save: () -> Unit, close: () -> Unit) {
+private fun PhotoScreen(space: Space, m: Message, buttons: @Composable () -> Unit, close: () -> Unit) {
     val p = m.photo!!
     var error by remember { mutableStateOf<String?>(null) }
     val picture by produceState(previews[p.thumbId], p.fullId) {
@@ -470,7 +565,7 @@ private fun PhotoScreen(space: Space, m: Message, save: () -> Unit, close: () ->
         }
         Row(Modifier.fillMaxWidth().statusBarsPadding().padding(8.dp), Arrangement.SpaceBetween) {
             IconButton(close, Modifier.background(Color(0x66000000), RoundedCornerShape(24.dp))) { Icon(painterResource(R.drawable.ic_close), "Close", tint = Color.White) }
-            Surface(shape = RoundedCornerShape(24.dp)) { SaveButton(m, save) }
+            Surface(shape = RoundedCornerShape(24.dp)) { buttons() }
         }
         error?.let { Text(it, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(24.dp), color = Color.White) }
     }

@@ -1,7 +1,7 @@
 {
-  "versionCode": 3,
-  "versionName": "0.3",
-  "notes": "\u2022 Send voice messages: tap the microphone, speak, and tap Send. The cross throws the recording away. Drag in a voice message to hear a part again. Voice messages are encrypted on the phone and saved like photos.\n\u2022 Leaving the app stops the recording, but keeps what you have said. A recording is kept in the app only until you send it or throw it away.\n\u2022 Write voice to the test partner to get a little tune back.",
-  "file": "MessageApp-0.3.apk",
-  "sha256": "8b2f2594ac02c67421e0115baaa2ea48eab8d3dd5ee7168dc65f37a716d53be4"
+  "versionCode": 4,
+  "versionName": "0.4",
+  "notes": "\u2022 Send any file, up to 50 MB: tap the paperclip in the message field. Files are encrypted on the phone and saved like photos.\n\u2022 Files are sent exactly as they are. A photo sent with the paperclip may therefore say where it was taken, unlike one sent with the photo button.\n\u2022 Tap a PDF to read it in the app. The first page shows in the chat. Swipe between the pages, and pinch or double tap to zoom.\n\u2022 Tap any other file to open it in another app. To open or share something, the app makes a temporary copy that isn't encrypted in its private storage on the phone, and deletes it after a day or more.\n\u2022 Save photos, voice messages and files on the phone or straight to OneDrive. Photos you save on the phone go to your gallery, and everything else to Downloads. What you save there or in OneDrive isn't encrypted by the app.\n\u2022 Tap Share to send a photo, voice message or file on to another app, such as an email.\n\u2022 The chat now shows in the phone's list of recent apps. Android keeps that picture on the phone. Switch on Lock this app in Settings to hide it.\n\u2022 Write PDF or file to the test partner to get one back.",
+  "file": "MessageApp-0.4.apk",
+  "sha256": "8f14986d4b5e86315d4c21dc7a14f720bfaf91466a1665578223bd0b85eef889"
 }

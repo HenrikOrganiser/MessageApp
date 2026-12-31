@@ -8,19 +8,21 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"filippo.io/age"
 )
 
-// MaxFile is the largest photo that can be sent.
+// MaxFile is the largest file that can be sent.
 const MaxFile = 100 << 20
 
 const signContext = "messageapp/v1/message\n"
 
 // Message is the signed content of one message, receipt or other event.
-// Which fields are used depends on Type: text, photo, voice, reaction,
-// receipt, delete, saved or profile.
+// Which fields are used depends on Type: text, photo, voice, file,
+// reaction, receipt, delete, saved or profile.
 type Message struct {
 	V      int      `json:"v"`
 	Chat   string   `json:"chat"`
@@ -32,6 +34,7 @@ type Message struct {
 	Text   string   `json:"text,omitempty"`
 	Photo  *Photo   `json:"photo,omitempty"`
 	Voice  *Voice   `json:"voice,omitempty"`
+	Doc    *Doc     `json:"doc,omitempty"`
 	IDs    []string `json:"ids,omitempty"`   // the messages a receipt or saved event is about
 	Refs   []Ref    `json:"refs,omitempty"`  // delete: the messages to remove
 	State  string   `json:"state,omitempty"` // receipt: delivered or read
@@ -63,6 +66,22 @@ type Voice struct {
 	File File   `json:"file"`
 	Ms   int64  `json:"ms"` // how long it is
 	Mime string `json:"mime"`
+}
+
+// Doc describes any other file, sent exactly as it is.
+type Doc struct {
+	File File   `json:"file"`
+	Name string `json:"name"`
+	Mime string `json:"mime"`
+}
+
+// validName refuses names that could reach another folder or that look
+// different from what they are.
+func validName(s string) bool {
+	if len(s) == 0 || len(s) > 255 || !utf8.ValidString(s) || s[0] == '.' {
+		return false
+	}
+	return !strings.ContainsFunc(s, func(r rune) bool { return r == '/' || r == '\\' || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) })
 }
 
 func (f File) valid() bool {
@@ -149,6 +168,10 @@ func (m *Message) check() error {
 		}
 	case "voice":
 		if m.Voice == nil || !m.Voice.File.valid() || m.Voice.Ms < 1 || m.Voice.Ms > 24*3600*1000 {
+			return errors.New("the message is not valid")
+		}
+	case "file":
+		if m.Doc == nil || !m.Doc.File.valid() || !validName(m.Doc.Name) || len(m.Doc.Mime) > 255 {
 			return errors.New("the message is not valid")
 		}
 	default:

@@ -300,6 +300,14 @@ func (p *Partner) sendVoice() error {
 	return p.send(core.Message{Type: "voice", Voice: &core.Voice{File: f, Ms: ms, Mime: "audio/wav"}}, client.Outgoing{Blobs: []string{f.ID}})
 }
 
+func (p *Partner) sendFile(name, mime string, data []byte) error {
+	f, err := p.client().Upload(data)
+	if err != nil {
+		return err
+	}
+	return p.send(core.Message{Type: "file", Doc: &core.Doc{File: f, Name: name, Mime: mime}}, client.Outgoing{Blobs: []string{f.ID}})
+}
+
 func (p *Partner) sleep(d time.Duration) bool {
 	select {
 	case <-p.stop:
@@ -336,7 +344,7 @@ func (p *Partner) run() {
 			if e.Device == c.Card.Device {
 				continue
 			}
-			if m, err := c.Open(e); err == nil && (m.Type == "text" || m.Type == "photo" || m.Type == "voice") {
+			if m, err := c.Open(e); err == nil && (m.Type == "text" || m.Type == "photo" || m.Type == "voice" || m.Type == "file") {
 				got = append(got, m)
 			}
 		}
@@ -384,9 +392,22 @@ func (p *Partner) answer(c *client.Client, got []*core.Message) bool {
 		return p.sendText(fmt.Sprintf("I got your voice message: %d seconds, %d kB. I can't listen, but you can play it back yourself.",
 			(last.Voice.Ms+500)/1000, len(data)/1000)) == nil
 	}
+	if last.Type == "file" {
+		data, err := c.Download(last.Doc.File)
+		if err != nil {
+			return p.sendText("Your file arrived, but I couldn't open it: "+err.Error()) == nil
+		}
+		return p.sendText(fmt.Sprintf("I got your file \"%s\", %d bytes.", last.Doc.Name, len(data))) == nil
+	}
 	words := strings.ToLower(last.Text)
 	if strings.Contains(words, "voice") {
 		return p.sendVoice() == nil
+	}
+	if strings.Contains(words, "pdf") {
+		return p.sendFile("Test document.pdf", "application/pdf", drawPDF()) == nil
+	}
+	if strings.Contains(words, "file") {
+		return p.sendFile("Test notes.txt", "text/plain", []byte("These are made-up notes from the test partner.\n")) == nil
 	}
 	if strings.Contains(words, "react") {
 		return p.react(last.ID, emojis[rand.IntN(len(emojis))]) == nil
@@ -412,6 +433,7 @@ var replies = []string{
 	"Here's a thought: switch on \"Pretend the Pi is off\" in the settings, send me something, then switch it off again.",
 	"Press and hold this message to react to it. Write \"react\" and I'll react to yours.",
 	"Try a voice message: tap the microphone. Write \"voice\" and I'll send you a little tune.",
+	"Send me any file with the paperclip. Write \"PDF\" or \"file\" and I'll send you one.",
 	"Long messages work too. This one goes on for a while, so you can see how a longer text looks in the chat, how the lines break, and whether it's still easy to read on your phone.",
 }
 
@@ -455,6 +477,38 @@ func playTune() ([]byte, int64) {
 	}
 	h = binary.LittleEndian.AppendUint32(append(h, "data"...), uint32(len(pcm)))
 	return append(h, pcm...), 10 * each * 1000 / rate
+}
+
+// drawPDF makes a document with two pages.
+func drawPDF() []byte {
+	page := func(n int) string {
+		s := fmt.Sprintf("BT /F 32 Tf 60 740 Td (Test document) Tj /F 16 Tf 0 -40 Td (This is page %d of 2. Everything in it is made up.) Tj", n)
+		for i := range 20 {
+			s += fmt.Sprintf(" 0 -26 Td (Line %d, to try zooming in on.) Tj", i+1)
+		}
+		return s + " ET"
+	}
+	objects := []string{
+		"<</Type/Catalog/Pages 2 0 R>>",
+		"<</Type/Pages/Kids[3 0 R 4 0 R]/Count 2/MediaBox[0 0 595 842]/Resources<</Font<</F 7 0 R>>>>>>",
+		"<</Type/Page/Parent 2 0 R/Contents 5 0 R>>",
+		"<</Type/Page/Parent 2 0 R/Contents 6 0 R>>",
+	}
+	for n := range 2 {
+		s := page(n + 1)
+		objects = append(objects, fmt.Sprintf("<</Length %d>>stream\n%s\nendstream", len(s), s))
+	}
+	objects = append(objects, "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>")
+	var b bytes.Buffer
+	b.WriteString("%PDF-1.4\n")
+	table := fmt.Sprintf("xref\n0 %d\n0000000000 65535 f \n", len(objects)+1)
+	for i, o := range objects {
+		table += fmt.Sprintf("%010d 00000 n \n", b.Len())
+		fmt.Fprintf(&b, "%d 0 obj\n%s\nendobj\n", i+1, o)
+	}
+	at := b.Len()
+	fmt.Fprintf(&b, "%strailer<</Size %d/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF\n", table, len(objects)+1, at)
+	return b.Bytes()
 }
 
 // drawPicture makes a simple landscape, different each time.

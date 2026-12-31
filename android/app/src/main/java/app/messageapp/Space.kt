@@ -53,6 +53,7 @@ class Space(private val app: App, val name: String) {
 
     /** Photos chosen or taken but not sent yet. Kept here so that they survive the app lock. */
     val picked = MutableStateFlow<List<Uri>>(emptyList())
+    val pickedFiles = MutableStateFlow<List<PickedFile>>(emptyList())
 
     /** The voice message being recorded, or waiting to be sent. */
     val recorder = Recorder(app)
@@ -258,6 +259,36 @@ class Space(private val app: App, val name: String) {
         queued()
     }
 
+    fun sendFiles(chosen: List<PickedFile>) {
+        preparing.update { it + chosen.size }
+        app.scope.launch(Dispatchers.IO) {
+            for (f in chosen) {
+                try {
+                    sendFile(Files.read(app, f.uri), f.name, f.mime)
+                } catch (e: Files.Unsuitable) {
+                    problems.tryEmit("${f.name} ${e.message}")
+                } catch (e: Throwable) { // also running out of memory
+                    Log.w("file", "prepare failed: ${e.javaClass.simpleName}")
+                    problems.tryEmit("${f.name} couldn’t be read and wasn’t sent.")
+                } finally {
+                    preparing.update { it - 1 }
+                }
+            }
+        }
+    }
+
+    fun sendFile(plain: ByteArray, name: String, mime: String) {
+        val file = seal(plain)
+        val doc = JSONObject().put("file", file).put("name", name).put("mime", mime)
+        val id = Core.newID()
+        val at = System.currentTimeMillis()
+        store.tx {
+            val seq = enqueue("file", false, id, at, blobs = listOf(file.getString("id"))) { put("doc", doc) }
+            store.insert(Message(id, true, device, seq, "file", "", at, Status.Waiting, null, false, false), null, null, doc.toString())
+        }
+        queued()
+    }
+
     fun sendPhoto(p: Prepared, original: Boolean) {
         val full = seal(p.full)
         val thumb = seal(p.thumb)
@@ -327,6 +358,13 @@ class Space(private val app: App, val name: String) {
         queued()
     }
 
+    /** Only noted on this phone, so the Pi and the backup keep the file. */
+    fun saveToDownloads(m: Message) {
+        Files.saveToDownloads(app, plain(m))
+        store.markSaved(m.id)
+        changed()
+    }
+
     // --- Reading ---
 
     fun messages(limit: Int) = store.messages(limit)
@@ -338,6 +376,17 @@ class Space(private val app: App, val name: String) {
     fun photoBytes(p: Photo, thumb: Boolean) = if (thumb) bytes(p.thumbId, p.thumbSha) else bytes(p.fullId, p.fullSha)
 
     fun voiceBytes(v: Voice) = bytes(v.fileId, v.sha)
+
+    /** What a message holds, as the ordinary file it becomes outside the app. */
+    fun plain(m: Message): Plain = when {
+        m.photo != null -> Plain(Photos.name(m.photo.mime, m.at), m.photo.mime, photoBytes(m.photo, false))
+        m.voice != null -> Plain(Files.voiceName(m.voice, m.at), m.voice.mime, voiceBytes(m.voice))
+        m.doc != null -> Plain(m.doc.name, Files.mimeOf(m.doc), docBytes(m.doc))
+        else -> throw IOException("nothing to save")
+    }
+
+    fun docBytes(d: Doc) = bytes(d.fileId, d.sha)
+    fun has(d: Doc) = File(files, d.fileId).exists()
 
     private fun bytes(id: String, sha: String): ByteArray {
         fetch(id)
@@ -538,15 +587,17 @@ class Space(private val app: App, val name: String) {
         store.arrived(from, seq)
         val ids = m.optJSONArray("ids")?.let { a -> List(a.length()) { a.getString(it) } }.orEmpty()
         when (m.getString("type")) {
-            "text", "photo", "voice" -> {
+            "text", "photo", "voice", "file" -> {
                 val photo = m.optJSONObject("photo")
                 val voice = m.optJSONObject("voice")
+                val doc = m.optJSONObject("doc")
                 store.insert(
                     Message(id, false, from, seq, m.getString("type"), m.optString("text"), e.getLong("at"), Status.Delivered, null, false, true),
-                    photo?.toString(), voice?.toString(),
+                    photo?.toString(), voice?.toString(), doc?.toString(),
                 )
                 delivered += id
                 if (voice != null) fetch += voiceFrom(voice.toString()).fileId
+                if (doc != null) docFrom(doc.toString()).let { if (it.size < AUTO_FETCH) fetch += it.fileId }
                 if (photo != null) photoFrom(photo.toString()).let { p ->
                     fetch += p.thumbId
                     if (p.fullSize < AUTO_FETCH) fetch += p.fullId

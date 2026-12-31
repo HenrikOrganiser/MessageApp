@@ -137,6 +137,34 @@ class PhoneTest {
         waitFor("voice deleted") { b.theirs().none { it.voice != null } }
         assertTrue(runCatching { b.voiceBytes(heard.voice) }.isFailure)
 
+        // Any file arrives exactly as it was, under its own name.
+        val source = File(app.cacheDir, "Made up å.pdf").also { it.writeBytes(sound) }
+        a.sendFiles(listOf(Files.describe(app, Uri.fromFile(source))))
+        waitFor("file") { b.theirs().any { it.doc != null } }
+        val sent = b.theirs().first { it.doc != null }
+        assertEquals("Made up å.pdf", sent.doc!!.name)
+        assertTrue(sent.doc.isPdf)
+        assertArrayEquals(sound, b.docBytes(sent.doc))
+        assertTrue(runCatching { Pdf(sound).use { it.page(0, 100) } }.isFailure)
+        b.saveToDownloads(sent)
+        app.contentResolver.query(
+            MediaStore.Downloads.EXTERNAL_CONTENT_URI, arrayOf(MediaStore.Downloads._ID, MediaStore.Downloads.DISPLAY_NAME), null, null, "_id DESC",
+        )!!.use {
+            assertTrue(it.moveToFirst())
+            assertTrue(it.getString(1).startsWith("Made up å"))
+            val saved = Uri.withAppendedPath(MediaStore.Downloads.EXTERNAL_CONTENT_URI, it.getString(0))
+            assertArrayEquals(sound, app.contentResolver.openInputStream(saved)!!.readBytes())
+            app.contentResolver.delete(saved, null, null)
+        }
+        source.delete()
+
+        // Another app gets an ordinary copy, under the same name.
+        val share = Files.intent(app, sent.id, b.plain(sent), Way.OneDrive)
+        val stream = share.getParcelableExtra(android.content.Intent.EXTRA_STREAM, Uri::class.java)!!
+        assertEquals("application/pdf", share.type)
+        assertEquals("Made up å.pdf", stream.lastPathSegment)
+        assertArrayEquals(sound, app.contentResolver.openInputStream(stream)!!.readBytes())
+
         // The place is removed from photos taken in the app, and the rest is left alone.
         val shot = Camera.newFile(app).also { it.writeBytes(file) }
         assertTrue(android.media.ExifInterface(shot.path).getAttribute("GPSLatitude") != null)

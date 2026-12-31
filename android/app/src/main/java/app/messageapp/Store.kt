@@ -17,15 +17,20 @@ data class Photo(
     val width: Int, val height: Int, val original: Boolean, val mime: String,
 )
 
-data class Voice(val fileId: String, val sha: String, val ms: Long)
+data class Voice(val fileId: String, val sha: String, val ms: Long, val mime: String)
+
+/** Any other file. */
+data class Doc(val fileId: String, val sha: String, val size: Long, val name: String, val mime: String) {
+    val isPdf get() = mime == "application/pdf" || name.endsWith(".pdf", true)
+}
 
 data class Message(
     val id: String, val mine: Boolean, val device: String, val seq: Long, val type: String,
     val text: String, val at: Long, val status: Status, val photo: Photo?, val saved: Boolean, val unread: Boolean,
-    val reactions: List<Reaction> = emptyList(), val voice: Voice? = null,
+    val reactions: List<Reaction> = emptyList(), val voice: Voice? = null, val doc: Doc? = null,
 ) {
     /** The files that go with it, the small one first. */
-    val files get() = listOfNotNull(photo?.thumbId, photo?.fullId, voice?.fileId)
+    val files get() = listOfNotNull(photo?.thumbId, photo?.fullId, voice?.fileId, doc?.fileId)
 }
 
 class Outgoing(val n: Long, val id: String, val quiet: Boolean, val blobs: List<String>, val deletes: List<String>, val saved: List<String>, val data: ByteArray)
@@ -67,6 +72,10 @@ class Store(dir: File) {
             db.execSQL("ALTER TABLE message ADD COLUMN voice TEXT")
             db.version = 3
         }
+        if (db.version == 3) tx {
+            db.execSQL("ALTER TABLE message ADD COLUMN doc TEXT")
+            db.version = 4
+        }
     }
 
     fun close() = db.close()
@@ -100,20 +109,20 @@ class Store(dir: File) {
         return n
     }
 
-    fun insert(m: Message, photoJson: String?, voiceJson: String? = null) {
+    fun insert(m: Message, photoJson: String?, voiceJson: String? = null, docJson: String? = null) {
         db.insertWithOnConflict("message", null, ContentValues().apply {
             put("id", m.id); put("mine", m.mine); put("device", m.device); put("seq", m.seq); put("type", m.type)
-            put("text", m.text); put("at", m.at); put("status", m.status.name); put("photo", photoJson); put("voice", voiceJson); put("unread", m.unread)
+            put("text", m.text); put("at", m.at); put("status", m.status.name); put("photo", photoJson); put("voice", voiceJson); put("doc", docJson); put("unread", m.unread)
         }, SQLiteDatabase.CONFLICT_IGNORE)
     }
 
     private fun message(c: Cursor) = Message(
         c.getString(0), c.getInt(1) == 1, c.getString(2), c.getLong(3), c.getString(4), c.getString(5), c.getLong(6),
         Status.valueOf(c.getString(7)), c.getString(8)?.let(::photoFrom), c.getInt(9) == 1, c.getInt(10) == 1,
-        voice = c.getString(11)?.let(::voiceFrom),
+        voice = c.getString(11)?.let(::voiceFrom), doc = c.getString(12)?.let(::docFrom),
     )
 
-    private val columns = "id,mine,device,seq,type,text,at,status,photo,saved,unread,voice"
+    private val columns = "id,mine,device,seq,type,text,at,status,photo,saved,unread,voice,doc"
 
     fun messages(limit: Int): List<Message> {
         val reactions = query("SELECT message,mine,emoji FROM reaction ORDER BY mine", row = ::reaction).groupBy { it.message }
@@ -153,7 +162,7 @@ class Store(dir: File) {
     }
 
     fun erase(id: String) {
-        db.execSQL("UPDATE message SET gone=1, text='', photo=NULL, voice=NULL, unread=0 WHERE id=?", arrayOf<Any>(id))
+        db.execSQL("UPDATE message SET gone=1, text='', photo=NULL, voice=NULL, doc=NULL, unread=0 WHERE id=?", arrayOf<Any>(id))
         db.execSQL("DELETE FROM reaction WHERE message=?", arrayOf<Any>(id))
     }
 
@@ -191,7 +200,13 @@ class Store(dir: File) {
 fun voiceFrom(json: String): Voice {
     val v = JSONObject(json)
     val f = v.getJSONObject("file")
-    return Voice(f.getString("id"), f.getString("sha256"), v.getLong("ms"))
+    return Voice(f.getString("id"), f.getString("sha256"), v.getLong("ms"), v.optString("mime"))
+}
+
+fun docFrom(json: String): Doc {
+    val d = JSONObject(json)
+    val f = d.getJSONObject("file")
+    return Doc(f.getString("id"), f.getString("sha256"), f.getLong("size"), d.getString("name"), d.optString("mime"))
 }
 
 fun photoFrom(json: String): Photo {

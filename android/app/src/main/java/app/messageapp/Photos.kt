@@ -75,8 +75,7 @@ object Photos {
      * Puts an ordinary copy in the camera folder, reads it back, and only
      * succeeds if the copy is identical.
      */
-    fun saveToGallery(context: Context, bytes: ByteArray, mime: String, takenAt: Long) {
-        val resolver = context.contentResolver
+    fun name(mime: String, takenAt: Long): String {
         val ending = when (mime) {
             "image/png" -> "png"
             "image/heic", "image/heif" -> "heic"
@@ -84,11 +83,15 @@ object Photos {
             "image/gif" -> "gif"
             else -> "jpg"
         }
-        val time = DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss").withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(takenAt))
+        return DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss").withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(takenAt)) + "." + ending
+    }
+
+    fun saveToGallery(context: Context, bytes: ByteArray, mime: String, takenAt: Long) {
+        val resolver = context.contentResolver
         val target = resolver.insert(
             MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
             ContentValues().apply {
-                put(MediaStore.Images.Media.DISPLAY_NAME, "$time.$ending")
+                put(MediaStore.Images.Media.DISPLAY_NAME, name(mime, takenAt))
                 put(MediaStore.Images.Media.MIME_TYPE, mime)
                 put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_DCIM + "/Camera")
                 put(MediaStore.Images.Media.DATE_TAKEN, takenAt)

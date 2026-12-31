@@ -60,6 +60,7 @@ class Notifier(private val app: App) {
     private fun words(m: Message) = when (m.type) {
         "photo" -> "Photo"
         "voice" -> "Voice message"
+        "file" -> "File: ${m.doc?.name}"
         else -> m.text
     }
 

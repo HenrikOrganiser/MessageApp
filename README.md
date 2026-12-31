@@ -2,7 +2,7 @@
 
 A small Android app for private messages between two people, with its own server.
 
-- Text, photos and voice messages, with receipts for delivered and read.
+- Text, photos, voice messages and other files, with receipts for delivered and read.
 - Everything is encrypted on the phones. The server stores and passes on what it can't read.
 - If the server is off, messages wait on the phone and are sent later.
 - The app file and this repository hold no names, addresses or keys. Those are added with QR codes when the phones are set up.

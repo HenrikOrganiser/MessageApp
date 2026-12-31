@@ -132,6 +132,31 @@ func TestWholeConversation(t *testing.T) {
 		t.Fatal(m.Text)
 	}
 
+	m6 := core.Message{ID: core.NewID(), Type: "text", Seq: 6, At: 6, Text: "a PDF"}
+	if err := me.Send(m6, client.Outgoing{}); err != nil {
+		t.Fatal(err)
+	}
+	doc := next("file").Doc
+	if d, err = me.Download(doc.File); err != nil || string(d[:5]) != "%PDF-" || doc.Name != "Test document.pdf" {
+		t.Fatal(doc, err)
+	}
+	if f, err = me.Upload(d); err != nil {
+		t.Fatal(err)
+	}
+	m7 := core.Message{ID: core.NewID(), Type: "file", Seq: 7, At: 7, Doc: &core.Doc{File: f, Name: "My file.pdf"}}
+	if err := me.Send(m7, client.Outgoing{Blobs: []string{f.ID}}); err != nil {
+		t.Fatal(err)
+	}
+	if m := next("text"); !strings.Contains(m.Text, "My file.pdf") {
+		t.Fatal(m.Text)
+	}
+	for i, name := range []string{"", "../a", "a/b", "a\\b", ".hidden", "a\u202efdp.apk", "a\nb"} {
+		m := core.Message{ID: core.NewID(), Type: "file", Seq: 8, At: 8, Doc: &core.Doc{File: f, Name: name}}
+		if me.Send(m, client.Outgoing{Blobs: []string{f.ID}}) == nil {
+			t.Fatal("accepted a bad name", i)
+		}
+	}
+
 	// The app is closed and opened again.
 	p.Stop()
 	if p, err = Start(dir); err != nil {

@@ -17,7 +17,7 @@ object Camera {
     private const val DAY = 24 * 60 * 60 * 1000L
 
     private fun folder(context: Context) = File(context.cacheDir, "camera").apply { mkdirs() }
-    private fun authority(context: Context) = context.packageName + ".camera"
+    fun authority(context: Context) = context.packageName + ".camera"
 
     fun newFile(context: Context) = File(folder(context), "${System.currentTimeMillis()}.jpg")
     fun uri(context: Context, file: File): Uri = FileProvider.getUriForFile(context, authority(context), file)

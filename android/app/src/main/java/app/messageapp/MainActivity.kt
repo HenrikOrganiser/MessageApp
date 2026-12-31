@@ -103,7 +103,6 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         savedInstanceState?.getStringArray("shot")?.let { (path, name) -> shot = File(path) to name }
-        setRecentsScreenshotEnabled(false) // no preview of the chat among recent apps
         wanted = intent.getStringExtra("space")
         setContent {
             AppTheme {
@@ -123,6 +122,7 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         app.spaces().forEach { it.startLive() }
         app.updates.checkNowAndThen()
+        setRecentsScreenshotEnabled(!app.appLock)
         if (!app.appLock) {
             locked = false // the phone's own lock is enough
             return
@@ -132,6 +132,12 @@ class MainActivity : ComponentActivity() {
             locked = true
             unlock()
         } else locked = false
+    }
+
+    override fun onPause() {
+        super.onPause()
+        // The picture among recent apps is taken after this. With the app lock on there is none.
+        setRecentsScreenshotEnabled(!app.appLock)
     }
 
     override fun onStop() {

@@ -1,0 +1,12 @@
+Almost everything is on the Pi at home, encrypted. Only the phones in the chat and your paper recovery key can open it.
+Nobody who made the app can see your messages or photos.
+Messages, photos, voice messages, reactions and receipts, all encrypted before they leave the phone.
+The Pi can't read them. It can see which phone sent something, when, and how big it is, which messages have been deleted, and which photos have been saved.
+There is no backup in OneDrive yet.
+An encrypted copy of the chat, and your choices in Settings. The phone's own backup doesn't include them.
+A photo you take in the app is kept in the app's private storage until you send or remove it. If you do neither, it is deleted after a day or more.
+A voice message you record is kept in the app's private storage until you send it or throw it away. If the app is stopped before that, it is deleted the next time the app starts.
+Photos you save go to your gallery as ordinary photos that aren't encrypted. If your gallery is backed up, they are too.
+The test partner's chat is only on this phone. It is deleted when you switch it off.
+Google can wake the phone with an empty signal, if that was chosen when the Pi was set up. Google then sees when the phone is woken, but no names and no content.
+The app looks for new versions on GitHub, at most twice a day and when you tap Check for updates. GitHub sees your internet address, as every website does, but nothing about you or the chat.

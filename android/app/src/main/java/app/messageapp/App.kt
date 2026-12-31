@@ -51,7 +51,7 @@ class App : Application() {
         notifier.createChannel()
         if (prefs.getBoolean("test", false)) test.value = Space(this, "test")
         SyncWorker.schedule(this)
-        scope.launch { Camera.tidy(this@App); Recorder.tidy(this@App) }
+        scope.launch { Camera.tidy(this@App); Recorder.tidy(this@App); Files.tidy(this@App) }
         Push.start(this)
         // What a notification may show depends on whether the phone is locked.
         registerReceiver(object : BroadcastReceiver() {
