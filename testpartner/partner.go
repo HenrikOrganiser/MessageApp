@@ -5,6 +5,7 @@ package testpartner
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -290,6 +291,15 @@ func (p *Partner) sendPhoto() error {
 		client.Outgoing{Blobs: []string{f.ID, t.ID}})
 }
 
+func (p *Partner) sendVoice() error {
+	tune, ms := playTune()
+	f, err := p.client().Upload(tune)
+	if err != nil {
+		return err
+	}
+	return p.send(core.Message{Type: "voice", Voice: &core.Voice{File: f, Ms: ms, Mime: "audio/wav"}}, client.Outgoing{Blobs: []string{f.ID}})
+}
+
 func (p *Partner) sleep(d time.Duration) bool {
 	select {
 	case <-p.stop:
@@ -326,7 +336,7 @@ func (p *Partner) run() {
 			if e.Device == c.Card.Device {
 				continue
 			}
-			if m, err := c.Open(e); err == nil && (m.Type == "text" || m.Type == "photo") {
+			if m, err := c.Open(e); err == nil && (m.Type == "text" || m.Type == "photo" || m.Type == "voice") {
 				got = append(got, m)
 			}
 		}
@@ -366,7 +376,18 @@ func (p *Partner) answer(c *client.Client, got []*core.Message) bool {
 		}
 		return p.sendText(p.describe(c, last.Photo)) == nil
 	}
+	if last.Type == "voice" {
+		data, err := c.Download(last.Voice.File)
+		if err != nil {
+			return p.sendText("Your voice message arrived, but I couldn't open it: "+err.Error()) == nil
+		}
+		return p.sendText(fmt.Sprintf("I got your voice message: %d seconds, %d kB. I can't listen, but you can play it back yourself.",
+			(last.Voice.Ms+500)/1000, len(data)/1000)) == nil
+	}
 	words := strings.ToLower(last.Text)
+	if strings.Contains(words, "voice") {
+		return p.sendVoice() == nil
+	}
 	if strings.Contains(words, "react") {
 		return p.react(last.ID, emojis[rand.IntN(len(emojis))]) == nil
 	}
@@ -390,6 +411,7 @@ var replies = []string{
 	"That arrived safely. Try sending me a photo, with and without \"Original\".",
 	"Here's a thought: switch on \"Pretend the Pi is off\" in the settings, send me something, then switch it off again.",
 	"Press and hold this message to react to it. Write \"react\" and I'll react to yours.",
+	"Try a voice message: tap the microphone. Write \"voice\" and I'll send you a little tune.",
 	"Long messages work too. This one goes on for a while, so you can see how a longer text looks in the chat, how the lines break, and whether it's still easy to read on your phone.",
 }
 
@@ -410,6 +432,29 @@ func (p *Partner) describe(c *client.Client, ph *core.Photo) string {
 		}
 	}
 	return fmt.Sprintf("Lovely picture! I got the %s photo: %d × %d, %.1f MB.%s", kind, ph.Width, ph.Height, float64(len(data))/1e6, place)
+}
+
+// playTune makes a short melody as a WAV file, in place of a voice.
+func playTune() ([]byte, int64) {
+	const rate = 16000
+	const each = rate * 2 / 5
+	scale := []float64{262, 294, 330, 392, 440, 523}
+	var pcm []byte
+	for range 10 {
+		f := scale[rand.IntN(len(scale))]
+		for i := range each {
+			t := float64(i) / rate
+			v := math.Sin(2*math.Pi*f*t) * math.Exp(-5*t) * math.Min(1, t*200)
+			pcm = binary.LittleEndian.AppendUint16(pcm, uint16(int16(v*12000)))
+		}
+	}
+	h := append([]byte("RIFF"), binary.LittleEndian.AppendUint32(nil, uint32(36+len(pcm)))...)
+	h = append(h, "WAVEfmt "...)
+	for _, v := range []uint32{16, 1 | 1<<16, rate, rate * 2, 2 | 16<<16} { // PCM, one channel, 16 bits
+		h = binary.LittleEndian.AppendUint32(h, v)
+	}
+	h = binary.LittleEndian.AppendUint32(append(h, "data"...), uint32(len(pcm)))
+	return append(h, pcm...), 10 * each * 1000 / rate
 }
 
 // drawPicture makes a simple landscape, different each time.

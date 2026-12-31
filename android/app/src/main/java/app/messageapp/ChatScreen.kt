@@ -1,5 +1,13 @@
 package app.messageapp
 
+import kotlinx.coroutines.delay
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.material3.Slider
+import androidx.compose.foundation.layout.width
+import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
+import android.os.SystemClock
+import android.Manifest
 import android.content.ClipData
 import android.graphics.Bitmap
 import android.net.Uri
@@ -146,6 +154,12 @@ fun ChatScreen(space: Space, tabs: @Composable () -> Unit, onCamera: () -> Unit,
     val list = rememberLazyListState()
     val pick = rememberLauncherForActivityResult(PickMultipleVisualMedia(10)) { chosen -> space.picked.update { (it + chosen).distinct().take(10) } }
 
+    val recording by space.recorder.state.collectAsState()
+    val askMicrophone = rememberLauncherForActivityResult(RequestPermission()) { ok ->
+        val said = if (!ok) "Allow the microphone for this app in the phone’s settings to record." else if (!space.recorder.start()) "The microphone is busy." else null
+        if (said != null) Toast.makeText(context, said, Toast.LENGTH_LONG).show()
+    }
+
     // Messages count as read only while the chat is on an open, unlocked screen.
     var resumed by remember { mutableStateOf(false) }
     LifecycleResumeEffect(space) {
@@ -201,10 +215,28 @@ fun ChatScreen(space: Space, tabs: @Composable () -> Unit, onCamera: () -> Unit,
                     TextButton({ limit += 200 }, Modifier.fillMaxWidth()) { Text("Show earlier messages") }
                 }
                 if (messages.isEmpty()) item("empty") {
-                    Text("Say hello. Messages, photos and receipts are locked on this phone before they are sent.", Modifier.fillMaxWidth().padding(32.dp), textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Say hello. Everything you send is locked on this phone before it is sent.", Modifier.fillMaxWidth().padding(32.dp), textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             if (picked.isNotEmpty()) Picked(picked, original, { original = it }) { uri -> space.picked.update { it - uri }; Camera.forget(context, uri) }
+            recording?.let { r ->
+                RecordingBar(r, { space.recorder.discard() }) {
+                    val taken = space.recorder.take()
+                    if (taken == null) Toast.makeText(context, "That was too short to send.", Toast.LENGTH_SHORT).show()
+                    // Not tied to the screen, so leaving the chat doesn't stop it.
+                    else App.of(context).scope.launch(Dispatchers.IO) {
+                        val (file, ms) = taken
+                        try {
+                            space.sendVoice(file.readBytes(), ms)
+                        } catch (_: Exception) {
+                            space.problems.emit("The voice message couldn’t be sent.")
+                        } finally {
+                            file.delete()
+                        }
+                    }
+                }
+                return@Column
+            }
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), Arrangement.spacedBy(4.dp), Alignment.Bottom) {
                 IconButton({ pick.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }, Modifier.size(44.dp, 56.dp)) {
                     Icon(painterResource(R.drawable.ic_photo), "Choose photos", tint = MaterialTheme.colorScheme.primary)
@@ -216,7 +248,9 @@ fun ChatScreen(space: Space, tabs: @Composable () -> Unit, onCamera: () -> Unit,
                     text, { text = it.take(20_000) }, Modifier.weight(1f), placeholder = { Text("Message") }, maxLines = 6, shape = RoundedCornerShape(28.dp),
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                 )
-                FilledIconButton({
+                if (text.isBlank() && picked.isEmpty()) FilledIconButton({ askMicrophone.launch(Manifest.permission.RECORD_AUDIO) }, Modifier.size(56.dp)) {
+                    Icon(painterResource(R.drawable.ic_mic), "Record a voice message")
+                } else FilledIconButton({
                     val words = text.trim()
                     val photos = picked
                     val full = original
@@ -225,9 +259,51 @@ fun ChatScreen(space: Space, tabs: @Composable () -> Unit, onCamera: () -> Unit,
                     original = false // back to reduced after each send
                     if (photos.isNotEmpty()) space.sendPhotos(photos, full)
                     if (words.isNotEmpty()) scope.launch(Dispatchers.IO) { space.sendText(words) }
-                }, Modifier.size(56.dp), enabled = text.isNotBlank() || picked.isNotEmpty()) { Icon(painterResource(R.drawable.ic_send), "Send") }
+                }, Modifier.size(56.dp)) { Icon(painterResource(R.drawable.ic_send), "Send") }
             }
         }
+    }
+}
+
+private fun length(ms: Long) = "%d:%02d".format(ms / 60_000, ms / 1000 % 60)
+
+@Composable
+private fun RecordingBar(r: Recording, discard: () -> Unit, send: () -> Unit) {
+    val ms by produceState(r.ms, r) {
+        while (r.running) {
+            value = SystemClock.elapsedRealtime() - r.since
+            delay(200)
+        }
+    }
+    val view = LocalView.current
+    DisposableEffect(r.running) {
+        view.keepScreenOn = r.running
+        onDispose { view.keepScreenOn = false }
+    }
+    Row(Modifier.fillMaxWidth().padding(8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+        IconButton(discard, Modifier.size(56.dp)) { Icon(painterResource(R.drawable.ic_close), "Throw away the recording") }
+        Box(Modifier.size(12.dp).background(if (r.running) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline, CircleShape))
+        Text((if (r.running) "Recording " else "Recorded ") + length(ms), Modifier.weight(1f))
+        FilledIconButton(send, Modifier.size(56.dp)) { Icon(painterResource(R.drawable.ic_send), "Send the voice message") }
+    }
+}
+
+@Composable
+private fun VoiceRow(space: Space, m: Message, voice: Voice) {
+    val context = LocalContext.current
+    val player = App.of(context).player
+    val state by player.state.collectAsState()
+    val mine = state?.takeIf { it.id == m.id }
+    val playing = mine?.playing == true
+    Row(Modifier.width(260.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconButton({ player.toggle(space, m) { Toast.makeText(context, it, Toast.LENGTH_LONG).show() } }) {
+            Icon(painterResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play), if (playing) "Pause" else "Play the voice message")
+        }
+        Slider(
+            (mine?.at ?: 0L).toFloat(), { player.seek(it.toLong()) }, Modifier.weight(1f), enabled = mine != null,
+            valueRange = 0f..(mine?.ms ?: voice.ms).coerceAtLeast(1).toFloat(),
+        )
+        Text(length(mine?.at ?: voice.ms), Modifier.padding(horizontal = 8.dp), style = MaterialTheme.typography.labelMedium)
     }
 }
 
@@ -283,7 +359,7 @@ private fun Bubble(space: Space, m: Message, view: () -> Unit, save: () -> Unit)
                 ),
                 bubbleShape(m.mine), if (m.mine) colours.primaryContainer else colours.surfaceContainerHigh,
             ) {
-                if (m.photo != null) Preview(space, m.photo) else Text(m.text, Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
+                if (m.photo != null) Preview(space, m.photo) else if (m.voice != null) VoiceRow(space, m, m.voice) else Text(m.text, Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
             }
             DropdownMenu(menu, { menu = false }) {
                 Row(Modifier.padding(horizontal = 8.dp)) {
@@ -300,7 +376,7 @@ private fun Bubble(space: Space, m: Message, view: () -> Unit, save: () -> Unit)
                     }
                 }
                 if (m.photo != null) DropdownMenuItem({ Text(if (m.saved) "Save to gallery again" else "Save to gallery") }, { menu = false; save() })
-                if (m.photo == null) DropdownMenuItem({ Text("Copy") }, {
+                if (m.type == "text") DropdownMenuItem({ Text("Copy") }, {
                     menu = false
                     scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Message", m.text))) }
                 })

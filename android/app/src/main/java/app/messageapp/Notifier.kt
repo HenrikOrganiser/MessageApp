@@ -57,7 +57,11 @@ class Notifier(private val app: App) {
         if (now.isNotEmpty()) manager.cancel(MAYBE, 1)
     }
 
-    private fun words(m: Message) = if (m.type == "photo") "Photo" else m.text
+    private fun words(m: Message) = when (m.type) {
+        "photo" -> "Photo"
+        "voice" -> "Voice message"
+        else -> m.text
+    }
 
     /** A signal came, but the Pi couldn't be reached. */
     fun maybe() = post(MAYBE, builder("main", "You may have a new message", "The Pi can't be reached right now."))

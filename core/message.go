@@ -19,8 +19,8 @@ const MaxFile = 100 << 20
 const signContext = "messageapp/v1/message\n"
 
 // Message is the signed content of one message, receipt or other event.
-// Which fields are used depends on Type: text, photo, reaction, receipt,
-// delete, saved or profile.
+// Which fields are used depends on Type: text, photo, voice, reaction,
+// receipt, delete, saved or profile.
 type Message struct {
 	V      int      `json:"v"`
 	Chat   string   `json:"chat"`
@@ -31,6 +31,7 @@ type Message struct {
 	At     int64    `json:"at"` // milliseconds since 1970
 	Text   string   `json:"text,omitempty"`
 	Photo  *Photo   `json:"photo,omitempty"`
+	Voice  *Voice   `json:"voice,omitempty"`
 	IDs    []string `json:"ids,omitempty"`   // the messages a receipt or saved event is about
 	Refs   []Ref    `json:"refs,omitempty"`  // delete: the messages to remove
 	State  string   `json:"state,omitempty"` // receipt: delivered or read
@@ -55,6 +56,17 @@ type Photo struct {
 	Height   int    `json:"h"`
 	Original bool   `json:"original,omitempty"`
 	Mime     string `json:"mime"`
+}
+
+// Voice describes the recording of a voice message.
+type Voice struct {
+	File File   `json:"file"`
+	Ms   int64  `json:"ms"` // how long it is
+	Mime string `json:"mime"`
+}
+
+func (f File) valid() bool {
+	return ValidID(f.ID) && f.Size >= 1 && f.Size <= MaxFile && len(f.SHA256) == 64
 }
 
 // File is one encrypted file: its ID on the server and the size and hash of
@@ -132,10 +144,12 @@ func (m *Message) check() error {
 		if m.Photo == nil {
 			return errors.New("the message is not valid")
 		}
-		for _, f := range []File{m.Photo.Full, m.Photo.Thumb} {
-			if !ValidID(f.ID) || f.Size < 1 || f.Size > MaxFile || len(f.SHA256) != 64 {
-				return errors.New("the message is not valid")
-			}
+		if !m.Photo.Full.valid() || !m.Photo.Thumb.valid() {
+			return errors.New("the message is not valid")
+		}
+	case "voice":
+		if m.Voice == nil || !m.Voice.File.valid() || m.Voice.Ms < 1 || m.Voice.Ms > 24*3600*1000 {
+			return errors.New("the message is not valid")
 		}
 	default:
 		return errors.New("this message needs a newer version of the app")
@@ -228,7 +242,7 @@ func verify(plain []byte, cards []Card) (*Message, error) {
 // back into an ordinary photo.
 func SealFile(cardsJSON, recovery string, plain []byte) ([]byte, error) {
 	if len(plain) == 0 || len(plain) > MaxFile {
-		return nil, errors.New("the photo is empty or too large")
+		return nil, errors.New("the file is empty or too large")
 	}
 	return encrypt(cardsJSON, recovery, plain)
 }
@@ -244,7 +258,7 @@ func OpenFile(identityJSON string, data []byte, wantSHA256 string) ([]byte, erro
 		return nil, err
 	}
 	if SHA256(plain) != wantSHA256 {
-		return nil, errors.New("the photo was changed on the way")
+		return nil, errors.New("the file was changed on the way")
 	}
 	return plain, nil
 }

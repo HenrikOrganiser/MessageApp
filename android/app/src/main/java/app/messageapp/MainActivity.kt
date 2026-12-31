@@ -136,6 +136,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        app.player.pause()
+        app.spaces().forEach { it.recorder.finish() } // Android gives no sound to an app that isn't on the screen
         if (!locked) leftAt = SystemClock.elapsedRealtime()
         app.spaces().forEach { it.stopLive() }
         if (app.spaces().any { it.waiting() > 0 }) SyncWorker.now(this)

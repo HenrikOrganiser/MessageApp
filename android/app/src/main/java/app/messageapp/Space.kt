@@ -54,6 +54,9 @@ class Space(private val app: App, val name: String) {
     /** Photos chosen or taken but not sent yet. Kept here so that they survive the app lock. */
     val picked = MutableStateFlow<List<Uri>>(emptyList())
 
+    /** The voice message being recorded, or waiting to be sent. */
+    val recorder = Recorder(app)
+
     /** The chat is on the screen, and the app is unlocked. */
     @Volatile var open = false
 
@@ -234,16 +237,30 @@ class Space(private val app: App, val name: String) {
         }
     }
 
-    fun sendPhoto(p: Prepared, original: Boolean) {
-        fun file(plain: ByteArray): JSONObject {
-            val id = Core.newID()
-            val sealed = Core.sealFile(cards, recovery, plain)
-            FileOutputStream(File(files, id)).use { it.write(sealed); it.fd.sync() }
-            store["sha:$id"] = Core.shA256(sealed)
-            return JSONObject().put("id", id).put("size", plain.size).put("sha256", Core.shA256(plain))
+    /** Encrypts a file and keeps it on the phone, ready to be uploaded. */
+    private fun seal(plain: ByteArray): JSONObject {
+        val id = Core.newID()
+        val sealed = Core.sealFile(cards, recovery, plain)
+        FileOutputStream(File(files, id)).use { it.write(sealed); it.fd.sync() }
+        store["sha:$id"] = Core.shA256(sealed)
+        return JSONObject().put("id", id).put("size", plain.size).put("sha256", Core.shA256(plain))
+    }
+
+    fun sendVoice(recording: ByteArray, ms: Long) {
+        val file = seal(recording)
+        val voice = JSONObject().put("file", file).put("ms", ms).put("mime", "audio/mp4")
+        val id = Core.newID()
+        val at = System.currentTimeMillis()
+        store.tx {
+            val seq = enqueue("voice", false, id, at, blobs = listOf(file.getString("id"))) { put("voice", voice) }
+            store.insert(Message(id, true, device, seq, "voice", "", at, Status.Waiting, null, false, false), null, voice.toString())
         }
-        val full = file(p.full)
-        val thumb = file(p.thumb)
+        queued()
+    }
+
+    fun sendPhoto(p: Prepared, original: Boolean) {
+        val full = seal(p.full)
+        val thumb = seal(p.thumb)
         val photo = JSONObject().put("full", full).put("thumb", thumb).put("w", p.width).put("h", p.height).put("mime", p.mime)
         if (original) photo.put("original", true)
         val id = Core.newID()
@@ -263,7 +280,7 @@ class Space(private val app: App, val name: String) {
             }
             store.erase(m.id)
             // The files go once the server has the deletion, since the message itself may still be waiting.
-            store["erase:${m.id}"] = m.photo?.let { "${it.thumbId},${it.fullId}" }
+            store["erase:${m.id}"] = m.files.joinToString(",").ifEmpty { null }
         }
         queued()
     }
@@ -317,13 +334,16 @@ class Space(private val app: App, val name: String) {
     fun missing() = store.missing()
     fun waiting() = store.waiting()
 
-    /** The decrypted photo. It stays in memory and is never written to disk. */
-    fun photoBytes(p: Photo, thumb: Boolean): ByteArray {
-        val id = if (thumb) p.thumbId else p.fullId
+    /** What is inside a file. It stays in memory and is never written to disk. */
+    fun photoBytes(p: Photo, thumb: Boolean) = if (thumb) bytes(p.thumbId, p.thumbSha) else bytes(p.fullId, p.fullSha)
+
+    fun voiceBytes(v: Voice) = bytes(v.fileId, v.sha)
+
+    private fun bytes(id: String, sha: String): ByteArray {
         fetch(id)
         val file = File(files, id)
         try {
-            return Core.openFile(identity, file.readBytes(), if (thumb) p.thumbSha else p.fullSha)
+            return Core.openFile(identity, file.readBytes(), sha)
         } catch (e: Exception) {
             // Damaged on the phone: fetch it again next time, unless this phone still has to send it.
             if (store["sha:$id"] == null) file.delete()
@@ -497,7 +517,7 @@ class Space(private val app: App, val name: String) {
             kick.trySend(Unit)
             app.scope.launch { app.notifier.refresh() }
         }
-        // Photos that fail here are fetched when they are looked at.
+        // Files that fail here are fetched when they are opened.
         for (id in fetch) runCatching { fetch(id) }.onSuccess { changed() }
         return answer.getBoolean("more")
     }
@@ -518,13 +538,15 @@ class Space(private val app: App, val name: String) {
         store.arrived(from, seq)
         val ids = m.optJSONArray("ids")?.let { a -> List(a.length()) { a.getString(it) } }.orEmpty()
         when (m.getString("type")) {
-            "text", "photo" -> {
+            "text", "photo", "voice" -> {
                 val photo = m.optJSONObject("photo")
+                val voice = m.optJSONObject("voice")
                 store.insert(
                     Message(id, false, from, seq, m.getString("type"), m.optString("text"), e.getLong("at"), Status.Delivered, null, false, true),
-                    photo?.toString(),
+                    photo?.toString(), voice?.toString(),
                 )
                 delivered += id
+                if (voice != null) fetch += voiceFrom(voice.toString()).fileId
                 if (photo != null) photoFrom(photo.toString()).let { p ->
                     fetch += p.thumbId
                     if (p.fullSize < AUTO_FETCH) fetch += p.fullId
@@ -540,7 +562,7 @@ class Space(private val app: App, val name: String) {
                 // Only the sender may delete.
                 if (old != null && samePerson(old.device, from)) {
                     store.erase(old.id)
-                    old.photo?.let { File(files, it.thumbId).delete(); File(files, it.fullId).delete() }
+                    old.files.forEach { File(files, it).delete() }
                 }
                 if (samePerson(r.getString("device"), from)) store.explained(r.getString("device"), r.getLong("seq"))
             }

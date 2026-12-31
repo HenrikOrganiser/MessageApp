@@ -15,8 +15,8 @@ android {
         applicationId = "app.messageapp"
         minSdk = 33
         targetSdk = 36
-        versionCode = (findProperty("testVersion") as String?)?.toInt() ?: 2
-        versionName = "0.2"
+        versionCode = (findProperty("testVersion") as String?)?.toInt() ?: 3
+        versionName = "0.3"
         // The folder with update.json and the app file of the latest release.
         buildConfigField(
             "String", "UPDATE_URL",

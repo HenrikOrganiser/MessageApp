@@ -2,6 +2,7 @@ package testpartner
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -108,6 +109,27 @@ func TestWholeConversation(t *testing.T) {
 	}
 	if r := next("reaction"); r.IDs[0] != m3.ID || r.Emoji == "" {
 		t.Fatal(r)
+	}
+
+	m4 := core.Message{ID: core.NewID(), Type: "text", Seq: 4, At: 4, Text: "voice"}
+	if err := me.Send(m4, client.Outgoing{}); err != nil {
+		t.Fatal(err)
+	}
+	v := next("voice").Voice
+	d, err := me.Download(v.File)
+	if err != nil || string(d[:4]) != "RIFF" || v.Ms != 4000 {
+		t.Fatal(v, err)
+	}
+	f, err := me.Upload(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m5 := core.Message{ID: core.NewID(), Type: "voice", Seq: 5, At: 5, Voice: &core.Voice{File: f, Ms: 4000, Mime: "audio/wav"}}
+	if err := me.Send(m5, client.Outgoing{Blobs: []string{f.ID}}); err != nil {
+		t.Fatal(err)
+	}
+	if m := next("text"); !strings.Contains(m.Text, "4 seconds") {
+		t.Fatal(m.Text)
 	}
 
 	// The app is closed and opened again.

@@ -126,6 +126,17 @@ class PhoneTest {
         a.react(a.theirs().first { it.id == got.id }, "👍")
         waitFor("taken back") { b.mine().first { it.id == got.id }.reactions.isEmpty() }
 
+        // A voice message arrives as it was recorded, and goes when it is deleted.
+        val sound = Random(2).nextBytes(20_000)
+        a.sendVoice(sound, 1500)
+        waitFor("voice") { b.theirs().any { it.voice != null } }
+        val heard = b.theirs().first { it.voice != null }
+        assertEquals(1500L, heard.voice!!.ms)
+        assertArrayEquals(sound, b.voiceBytes(heard.voice))
+        a.delete(a.mine().first { it.id == heard.id })
+        waitFor("voice deleted") { b.theirs().none { it.voice != null } }
+        assertTrue(runCatching { b.voiceBytes(heard.voice) }.isFailure)
+
         // The place is removed from photos taken in the app, and the rest is left alone.
         val shot = Camera.newFile(app).also { it.writeBytes(file) }
         assertTrue(android.media.ExifInterface(shot.path).getAttribute("GPSLatitude") != null)

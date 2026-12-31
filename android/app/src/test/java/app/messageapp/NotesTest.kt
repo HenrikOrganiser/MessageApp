@@ -37,16 +37,16 @@ class NotesTest {
         assertEquals("card cards chat code cursor erase identity phase push recovery sha url", find("store\\[\"([a-z]+)[:\"]"))
         assertEquals("kv message missing outbox reaction seen", find("CREATE TABLE ([a-z]+)"))
         assertEquals("chats", find("filesDir, \"([a-z]+)"))
-        assertEquals("camera update", find("cacheDir, \"([a-z]+)"))
+        assertEquals("camera update voice", find("cacheDir, \"([a-z]+)"))
     }
 
     @Test fun everythingInAMessage() = assertEquals(
-        "at card chat device emoji full h id ids message mime original photo refs seq sha256 sig size state text thumb type v w",
+        "at card chat device emoji file full h id ids message mime ms original photo refs seq sha256 sig size state text thumb type v voice w",
         find("json:\"([a-z0-9]+)", File("../../core/message.go").readText()),
     )
 
     @Test fun everyPermission() = assertEquals(
-        "CAMERA INTERNET POST_NOTIFICATIONS REQUEST_INSTALL_PACKAGES USE_BIOMETRIC",
+        "CAMERA INTERNET POST_NOTIFICATIONS RECORD_AUDIO REQUEST_INSTALL_PACKAGES USE_BIOMETRIC",
         find("uses-permission android:name=\"android\\.permission\\.([A-Z_]+)", File("src/main/AndroidManifest.xml").readText()),
     )
 

@@ -21,6 +21,11 @@ class Release(val version: String, val date: LocalDate, notes: List<String>) {
  */
 object ChangeNotes {
     val all = listOf(
+        release("0.3", "2026-12-31",
+            "Send voice messages: tap the microphone, speak, and tap Send. The cross throws the recording away. Drag in a voice message to hear a part again. {Voice messages are encrypted on the phone and saved like photos.}",
+            "Leaving the app stops the recording, but keeps what you have said. {A recording is kept in the app only until you send it or throw it away.}",
+            "Write voice to the test partner to get a little tune back.",
+        ),
         release("0.2", "2026-12-31",
             "Take a photo with the camera button beside the message field. Original works there too. {The photo is kept in the app only until it is sent, and isn't put in your gallery unless you save it.}",
             "Save your own photos too: press and hold the photo, or open it and tap Save.",
@@ -77,13 +82,14 @@ object DataNotes {
             "Nobody who made the app can see your messages or photos.",
         ),
         DataPlace("On the Pi",
-            "Messages, photos, reactions and receipts, all encrypted before they leave the phone.",
-            "The Pi can't read them. It can see which phone sent something, when, and how big it is, and which photos have been deleted or saved.",
+            "{Changed in 0.3} Messages, photos, {voice messages,} reactions and receipts, all encrypted before they leave the phone.",
+            "{Changed in 0.3} The Pi can't read them. It can see which phone sent something, when, and how big it is, {which messages have been deleted, and which photos have been saved.}",
             "There is no backup in OneDrive yet.",
         ),
         DataPlace("On this phone",
             "An encrypted copy of the chat, and your choices in Settings. The phone's own backup doesn't include them.",
             "A photo you take in the app is kept in the app's private storage until you send or remove it. If you do neither, it is deleted after a day or more.",
+            "{New in 0.3} A voice message you record is kept in the app's private storage until you send it or throw it away. If the app is stopped before that, it is deleted the next time the app starts.",
             "Photos you save go to your gallery as ordinary photos that aren't encrypted. If your gallery is backed up, they are too.",
             "The test partner's chat is only on this phone. It is deleted when you switch it off.",
         ),
