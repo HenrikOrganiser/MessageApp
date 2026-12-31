@@ -102,6 +102,14 @@ func TestWholeConversation(t *testing.T) {
 		t.Fatal(len(d), err)
 	}
 
+	m3 := core.Message{ID: core.NewID(), Type: "text", Seq: 3, At: 3, Text: "please react"}
+	if err := me.Send(m3, client.Outgoing{}); err != nil {
+		t.Fatal(err)
+	}
+	if r := next("reaction"); r.IDs[0] != m3.ID || r.Emoji == "" {
+		t.Fatal(r)
+	}
+
 	// The app is closed and opened again.
 	p.Stop()
 	if p, err = Start(dir); err != nil {

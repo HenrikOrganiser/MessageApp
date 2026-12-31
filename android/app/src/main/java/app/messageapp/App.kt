@@ -20,6 +20,7 @@ class App : Application() {
         Log.w("app", "background work stopped: ${e.javaClass.simpleName}")
     })
     val notifier by lazy { Notifier(this) }
+    val updates by lazy { Updates(this) }
 
     /** The chat for the two of you. */
     val main by lazy { Space(this, "main") }
@@ -29,12 +30,26 @@ class App : Application() {
 
     private val prefs by lazy { getSharedPreferences("app", MODE_PRIVATE) }
 
+    /** Show the name and text of new messages on the locked screen too. */
+    var textWhenLocked: Boolean
+        get() = prefs.getBoolean("textWhenLocked", false)
+        set(value) {
+            prefs.edit().putBoolean("textWhenLocked", value).apply()
+            scope.launch { notifier.refresh() }
+        }
+
+    /** Ask for a fingerprint or PIN when the app is opened. */
+    var appLock: Boolean
+        get() = prefs.getBoolean("appLock", false)
+        set(value) = prefs.edit().putBoolean("appLock", value).apply()
+
     override fun onCreate() {
         super.onCreate()
         System.loadLibrary("sqlcipher")
         notifier.createChannel()
         if (prefs.getBoolean("test", false)) test.value = Space(this, "test")
         SyncWorker.schedule(this)
+        scope.launch { Camera.tidy(this@App) }
         Push.start(this)
         // What a notification may show depends on whether the phone is locked.
         registerReceiver(object : BroadcastReceiver() {

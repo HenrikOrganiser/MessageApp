@@ -35,7 +35,9 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
@@ -86,6 +88,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Instant
@@ -123,7 +126,7 @@ private val previews = object : LruCache<String, Bitmap>(48 shl 20) {
 }
 
 @Composable
-fun ChatScreen(space: Space, tabs: @Composable () -> Unit, onSettings: () -> Unit) {
+fun ChatScreen(space: Space, tabs: @Composable () -> Unit, onCamera: () -> Unit, onSettings: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val changes by space.changes.collectAsState()
@@ -137,11 +140,11 @@ fun ChatScreen(space: Space, tabs: @Composable () -> Unit, onSettings: () -> Uni
         withContext(Dispatchers.IO) { runCatching { space.waiting() to space.missing() } }.onSuccess { value = it }
     }
     var viewing by remember(space) { mutableStateOf<Message?>(null) }
-    var picked by remember(space) { mutableStateOf<List<Uri>>(emptyList()) }
+    val picked by space.picked.collectAsState()
     var original by remember(space) { mutableStateOf(false) }
     var text by rememberSaveable(space.name) { mutableStateOf("") }
     val list = rememberLazyListState()
-    val pick = rememberLauncherForActivityResult(PickMultipleVisualMedia(10)) { picked = (picked + it).distinct().take(10) }
+    val pick = rememberLauncherForActivityResult(PickMultipleVisualMedia(10)) { chosen -> space.picked.update { (it + chosen).distinct().take(10) } }
 
     // Messages count as read only while the chat is on an open, unlocked screen.
     var resumed by remember { mutableStateOf(false) }
@@ -153,6 +156,7 @@ fun ChatScreen(space: Space, tabs: @Composable () -> Unit, onSettings: () -> Uni
     LaunchedEffect(messages, resumed) {
         val seen = messages.filter { it.unread }.map { it.id }
         if (resumed && seen.isNotEmpty()) withContext(Dispatchers.IO) { space.read(seen) }
+        if (resumed) withContext(Dispatchers.IO) { space.reactionsSeen() }
     }
     LaunchedEffect(space) { space.problems.collect { Toast.makeText(context, it, Toast.LENGTH_LONG).show() } }
     // Follow the conversation, unless the reader has scrolled up. My own messages always show.
@@ -200,10 +204,13 @@ fun ChatScreen(space: Space, tabs: @Composable () -> Unit, onSettings: () -> Uni
                     Text("Say hello. Messages, photos and receipts are locked on this phone before they are sent.", Modifier.fillMaxWidth().padding(32.dp), textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            if (picked.isNotEmpty()) Picked(picked, original, { original = it }) { picked = picked - it }
+            if (picked.isNotEmpty()) Picked(picked, original, { original = it }) { uri -> space.picked.update { it - uri }; Camera.forget(context, uri) }
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), Arrangement.spacedBy(4.dp), Alignment.Bottom) {
-                IconButton({ pick.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }, Modifier.size(56.dp)) {
+                IconButton({ pick.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }, Modifier.size(44.dp, 56.dp)) {
                     Icon(painterResource(R.drawable.ic_photo), "Choose photos", tint = MaterialTheme.colorScheme.primary)
+                }
+                IconButton(onCamera, Modifier.size(44.dp, 56.dp)) {
+                    Icon(painterResource(R.drawable.ic_camera), "Take a photo", tint = MaterialTheme.colorScheme.primary)
                 }
                 OutlinedTextField(
                     text, { text = it.take(20_000) }, Modifier.weight(1f), placeholder = { Text("Message") }, maxLines = 6, shape = RoundedCornerShape(28.dp),
@@ -214,7 +221,7 @@ fun ChatScreen(space: Space, tabs: @Composable () -> Unit, onSettings: () -> Uni
                     val photos = picked
                     val full = original
                     text = ""
-                    picked = emptyList()
+                    space.picked.value = emptyList()
                     original = false // back to reduced after each send
                     if (photos.isNotEmpty()) space.sendPhotos(photos, full)
                     if (words.isNotEmpty()) scope.launch(Dispatchers.IO) { space.sendText(words) }
@@ -279,6 +286,20 @@ private fun Bubble(space: Space, m: Message, view: () -> Unit, save: () -> Unit)
                 if (m.photo != null) Preview(space, m.photo) else Text(m.text, Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
             }
             DropdownMenu(menu, { menu = false }) {
+                Row(Modifier.padding(horizontal = 8.dp)) {
+                    for (emoji in listOf("👍", "👎", "❤️", "😂", "😮", "😢")) {
+                        val chosen = m.reactions.any { it.mine && it.emoji == emoji }
+                        Box(
+                            Modifier.size(44.dp).clip(CircleShape).background(if (chosen) colours.secondaryContainer else Color.Transparent)
+                                .selectable(chosen, role = Role.Button) {
+                                    menu = false
+                                    scope.launch(Dispatchers.IO) { space.react(m, emoji) }
+                                },
+                            Alignment.Center,
+                        ) { Text(emoji, style = MaterialTheme.typography.titleLarge) }
+                    }
+                }
+                if (m.photo != null) DropdownMenuItem({ Text(if (m.saved) "Save to gallery again" else "Save to gallery") }, { menu = false; save() })
                 if (m.photo == null) DropdownMenuItem({ Text("Copy") }, {
                     menu = false
                     scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Message", m.text))) }
@@ -288,6 +309,14 @@ private fun Bubble(space: Space, m: Message, view: () -> Unit, save: () -> Unit)
                     scope.launch(Dispatchers.IO) { space.delete(m) }
                 })
             }
+        }
+        if (m.reactions.isNotEmpty()) Surface(Modifier.padding(top = 2.dp), CircleShape, colours.secondaryContainer) {
+            Text(
+                m.reactions.joinToString(" ") { it.emoji },
+                Modifier.padding(horizontal = 8.dp, vertical = 2.dp).semantics {
+                    contentDescription = m.reactions.joinToString { "${if (it.mine) "You" else space.otherName} reacted ${it.emoji}" }
+                },
+            )
         }
         Row(Modifier.padding(horizontal = 6.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
             Text(
@@ -365,7 +394,7 @@ private fun PhotoScreen(space: Space, m: Message, save: () -> Unit, close: () ->
         }
         Row(Modifier.fillMaxWidth().statusBarsPadding().padding(8.dp), Arrangement.SpaceBetween) {
             IconButton(close, Modifier.background(Color(0x66000000), RoundedCornerShape(24.dp))) { Icon(painterResource(R.drawable.ic_close), "Close", tint = Color.White) }
-            if (!m.mine) Surface(shape = RoundedCornerShape(24.dp)) { SaveButton(m, save) }
+            Surface(shape = RoundedCornerShape(24.dp)) { SaveButton(m, save) }
         }
         error?.let { Text(it, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(24.dp), color = Color.White) }
     }

@@ -268,6 +268,10 @@ func (p *Partner) receipt(state string, ids []string) error {
 	return p.send(core.Message{Type: "receipt", State: state, IDs: ids}, client.Outgoing{Quiet: true})
 }
 
+func (p *Partner) react(to, emoji string) error {
+	return p.send(core.Message{Type: "reaction", IDs: []string{to}, Emoji: emoji}, client.Outgoing{})
+}
+
 func (p *Partner) sendPhoto() error {
 	full, thumb, w, h, err := drawPicture()
 	if err != nil {
@@ -357,9 +361,15 @@ func (p *Partner) answer(c *client.Client, got []*core.Message) bool {
 	}
 	last := got[len(got)-1]
 	if last.Type == "photo" {
+		if p.react(last.ID, "❤️") != nil {
+			return false
+		}
 		return p.sendText(p.describe(c, last.Photo)) == nil
 	}
 	words := strings.ToLower(last.Text)
+	if strings.Contains(words, "react") {
+		return p.react(last.ID, emojis[rand.IntN(len(emojis))]) == nil
+	}
 	if strings.Contains(words, "photo") || strings.Contains(words, "picture") {
 		return p.sendPhoto() == nil
 	}
@@ -373,11 +383,13 @@ func (p *Partner) answer(c *client.Client, got []*core.Message) bool {
 	return p.sendText(replies[n%len(replies)]) == nil
 }
 
+var emojis = []string{"👍", "👎", "❤️", "😂", "😮", "😢"}
+
 var replies = []string{
 	"Got it! I'm only a test partner, so nobody else sees this. Write \"photo\" and I'll send you a made-up picture.",
 	"That arrived safely. Try sending me a photo, with and without \"Original\".",
 	"Here's a thought: switch on \"Pretend the Pi is off\" in the settings, send me something, then switch it off again.",
-	"Read and understood. 👍",
+	"Press and hold this message to react to it. Write \"react\" and I'll react to yours.",
 	"Long messages work too. This one goes on for a while, so you can see how a longer text looks in the chat, how the lines break, and whether it's still easy to read on your phone.",
 }
 

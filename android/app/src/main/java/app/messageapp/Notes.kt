@@ -1,0 +1,95 @@
+package app.messageapp
+
+import java.time.LocalDate
+
+/** Part of a line. What is marked is underlined on the screen. */
+data class NotePart(val text: String, val marked: Boolean) {
+    companion object {
+        /** What stands in {braces} is marked. */
+        fun read(text: String) = text.split("{", "}").mapIndexed { i, part -> NotePart(part, i % 2 == 1) }.filter { it.text.isNotEmpty() }
+    }
+}
+
+class Release(val version: String, val date: LocalDate, notes: List<String>) {
+    val notes = notes.map(NotePart::read)
+}
+
+/**
+ * What is new in each version, newest first. Write it before the version is
+ * built. Put {braces} around everything that says what the app saves or sends,
+ * or where. NotesTest checks this.
+ */
+object ChangeNotes {
+    val all = listOf(
+        release("0.2", "2026-12-31",
+            "Take a photo with the camera button beside the message field. Original works there too. {The photo is kept in the app only until it is sent, and isn't put in your gallery unless you save it.}",
+            "Save your own photos too: press and hold the photo, or open it and tap Save.",
+            "React to a message: press and hold it and choose 👍 👎 ❤️ 😂 😮 or 😢. Choose the same one again to take it back. {Reactions are encrypted and saved like messages.}",
+            "The app opens without your fingerprint. If you want it to ask, switch on Lock this app in Settings.",
+            "Choose in Settings if new messages may be read on the locked screen. It is off to begin with.",
+            "Check for updates at the bottom of Settings. When there is a new version, it also shows above the chat. {The app looks for new versions on GitHub, at most twice a day and when you tap the button. Nothing about you or the chat is sent there.}",
+            "Tap the version number at the bottom of Settings to see these notes. Below it is a page about where your data is stored.",
+        ),
+        release("0.1", "2026-12-31",
+            "The first version: text and photos, with receipts for delivered and read, and a test partner to try it with.",
+            "{Messages and photos are encrypted on the phone, and saved on this phone and on the Pi.}",
+        ),
+    )
+
+    private fun release(version: String, date: String, vararg notes: String) = Release(version, LocalDate.parse(date), notes.toList())
+}
+
+/** A line on the data page. [version] is when it was added or last changed, or empty. */
+data class DataNote(val parts: List<NotePart>, val version: String, val isNew: Boolean) {
+    val plain get() = parts.joinToString("") { it.text }
+
+    companion object {
+        private val mark = Regex("""^\{(New|Changed) in ([0-9.]+)\} """)
+
+        fun read(text: String): DataNote {
+            val found = mark.find(text) ?: return DataNote(NotePart.read(text), "", false)
+            val isNew = found.groupValues[1] == "New"
+            val rest = text.substring(found.range.last + 1)
+            return DataNote(if (isNew) listOf(NotePart(rest, true)) else NotePart.read(rest), found.groupValues[2], isNew)
+        }
+    }
+}
+
+class DataPlace(val title: String, vararg notes: String) {
+    val notes = notes.map(DataNote::read)
+}
+
+/**
+ * The page "Where your data is stored". It is short, and says only what this
+ * version really does. When something the app saves or sends changes, change
+ * this page and the change notes in the same version.
+ *
+ * Start a new line with {New in 0.3}, or a changed one with {Changed in 0.3}
+ * and braces around {what is changed}. Old marks may stay, since only those of
+ * the installed version are shown.
+ */
+object DataNotes {
+    const val TITLE = "Where your data is stored"
+
+    val all = listOf(
+        DataPlace("In short",
+            "Almost everything is on the Pi at home, encrypted. Only the phones in the chat and your paper recovery key can open it.",
+            "Nobody who made the app can see your messages or photos.",
+        ),
+        DataPlace("On the Pi",
+            "Messages, photos, reactions and receipts, all encrypted before they leave the phone.",
+            "The Pi can't read them. It can see which phone sent something, when, and how big it is, and which photos have been deleted or saved.",
+            "There is no backup in OneDrive yet.",
+        ),
+        DataPlace("On this phone",
+            "An encrypted copy of the chat, and your choices in Settings. The phone's own backup doesn't include them.",
+            "A photo you take in the app is kept in the app's private storage until you send or remove it. If you do neither, it is deleted after a day or more.",
+            "Photos you save go to your gallery as ordinary photos that aren't encrypted. If your gallery is backed up, they are too.",
+            "The test partner's chat is only on this phone. It is deleted when you switch it off.",
+        ),
+        DataPlace("Google and GitHub",
+            "Google can wake the phone with an empty signal, if that was chosen when the Pi was set up. Google then sees when the phone is woken, but no names and no content.",
+            "The app looks for new versions on GitHub, at most twice a day and when you tap Check for updates. GitHub sees your internet address, as every website does, but nothing about you or the chat.",
+        ),
+    )
+}

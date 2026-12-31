@@ -117,6 +117,27 @@ class PhoneTest {
         b.sendPhoto(big, true)
         waitFor("original") { a.theirs().any { it.photo?.original == true } }
 
+        // Reactions: one for each person, and choosing it again takes it back.
+        a.react(a.theirs().first { it.id == got.id }, "👎")
+        waitFor("reaction") { b.mine().first { it.id == got.id }.reactions.singleOrNull()?.emoji == "👎" }
+        assertEquals(1, b.unreadReactions().size)
+        a.react(a.theirs().first { it.id == got.id }, "👍")
+        waitFor("changed") { b.mine().first { it.id == got.id }.reactions.singleOrNull()?.emoji == "👍" }
+        a.react(a.theirs().first { it.id == got.id }, "👍")
+        waitFor("taken back") { b.mine().first { it.id == got.id }.reactions.isEmpty() }
+
+        // The place is removed from photos taken in the app, and the rest is left alone.
+        val shot = Camera.newFile(app).also { it.writeBytes(file) }
+        assertTrue(android.media.ExifInterface(shot.path).getAttribute("GPSLatitude") != null)
+        Camera.removePlace(shot)
+        android.media.ExifInterface(shot.path).run {
+            assertEquals(null, getAttribute("GPSLatitude"))
+            assertEquals("6", getAttribute("Orientation"))
+        }
+        b.sendPhotos(listOf(Camera.uri(app, shot)), true)
+        waitFor("camera photo") { a.theirs().count { it.photo?.original == true } == 2 }
+        waitFor("file deleted") { !shot.exists() }
+
         // One tap to the gallery, as an ordinary photo.
         a.saveToGallery(got)
         assertTrue(a.theirs().first { it.id == got.id }.saved)

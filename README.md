@@ -44,6 +44,14 @@ You need Go, JDK 21, the Android SDK and NDK, and gomobile:
 
 Set `APP_KEY_FILE` and `APP_KEY_PASSWORD` to sign the app. The key must never be put in this repository.
 
+## Updates
+
+The app looks for a new version in the latest release of this repository, which holds the app file and an `update.json` made by `./release-files.sh`. Before it hands the file to Android, the app checks its hash, package name and version, and that it has the same signature as the installed app.
+
+## Change notes and the data page
+
+Every version gets its change notes in `Notes.kt` before it is built. When anything the app saves or sends changes, the page "Where your data is stored" and the change notes are updated in the same version and marked. `./gradlew :app:testDebugUnitTest` checks this, and `release-files.sh` refuses to make a release without it. When a new version starts, copy the page of the last one from `android/app/build/` to `android/app/src/test/resources/`.
+
 ## Testing
 
     go test ./...

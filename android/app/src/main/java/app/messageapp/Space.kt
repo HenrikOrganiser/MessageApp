@@ -51,6 +51,9 @@ class Space(private val app: App, val name: String) {
     val preparing = MutableStateFlow(0)
     val problems = MutableSharedFlow<String>(extraBufferCapacity = 8)
 
+    /** Photos chosen or taken but not sent yet. Kept here so that they survive the app lock. */
+    val picked = MutableStateFlow<List<Uri>>(emptyList())
+
     /** The chat is on the screen, and the app is unlocked. */
     @Volatile var open = false
 
@@ -224,6 +227,7 @@ class Space(private val app: App, val name: String) {
                     Log.w("photo", "prepare failed: ${e.javaClass.simpleName}")
                     problems.tryEmit("A photo couldn't be read and wasn't sent.")
                 } finally {
+                    Camera.forget(app, uri)
                     preparing.update { it - 1 }
                 }
             }
@@ -264,6 +268,26 @@ class Space(private val app: App, val name: String) {
         queued()
     }
 
+    /** One reaction for each person. Choosing the same one again takes it back. */
+    fun react(m: Message, emoji: String) {
+        val now = if (m.reactions.any { it.mine && it.emoji == emoji }) "" else emoji
+        store.tx {
+            enqueue("reaction", now.isEmpty()) { put("ids", JSONArray().put(m.id)).put("emoji", now) }
+            store.react(m.id, myCard.getString("p"), true, now, false)
+        }
+        queued()
+    }
+
+    fun unreadReactions() = if (phase.value == Phase.Ready) store.unreadReactions() else emptyList()
+    fun message(id: String) = store.message(id)
+
+    /** Called when the chat is open on the screen. */
+    fun reactionsSeen() {
+        if (store.unreadReactions().isEmpty()) return
+        store.reactionsSeen()
+        app.scope.launch { app.notifier.refresh() }
+    }
+
     /** Called when messages have been on the open chat screen. */
     fun read(ids: List<String>) {
         if (ids.isEmpty()) return
@@ -280,7 +304,8 @@ class Space(private val app: App, val name: String) {
         Photos.saveToGallery(app, photoBytes(photo, false), photo.mime, m.at)
         store.tx {
             store.markSaved(m.id)
-            enqueue("saved", true, saved = listOf(m.id)) { put("ids", JSONArray().put(m.id)) }
+            // The server is only told when the receiver has saved it. My own copy says nothing about theirs.
+            if (!m.mine) enqueue("saved", true, saved = listOf(m.id)) { put("ids", JSONArray().put(m.id)) }
         }
         queued()
     }
@@ -505,6 +530,10 @@ class Space(private val app: App, val name: String) {
                     if (p.fullSize < AUTO_FETCH) fetch += p.fullId
                 }
             }
+            "reaction" -> store.message(ids.first())?.let { to ->
+                val emoji = m.optString("emoji")
+                store.react(to.id, personOf(from) ?: from, false, emoji, unread = to.mine && emoji.isNotEmpty())
+            }
             "receipt" -> ids.forEach { store.advance(it, if (m.getString("state") == "read") Status.Read else Status.Delivered) }
             "delete" -> m.optJSONArray("refs")?.objects().orEmpty().forEach { r ->
                 val old = store.message(r.getString("id"))
@@ -518,10 +547,9 @@ class Space(private val app: App, val name: String) {
         }
     }
 
-    private fun samePerson(a: String, b: String): Boolean {
-        val person = JSONArray(cards).objects().associate { it.getString("d") to it.getString("p") }
-        return a == b || (person[a] != null && person[a] == person[b])
-    }
+    private fun personOf(device: String) = JSONArray(cards).objects().firstOrNull { it.getString("d") == device }?.getString("p")
+
+    private fun samePerson(a: String, b: String) = a == b || (personOf(a) != null && personOf(a) == personOf(b))
 
     fun registerPush(token: String) {
         api?.json("POST", "/v1/push", JSONObject().put("token", token).toString().toByteArray())

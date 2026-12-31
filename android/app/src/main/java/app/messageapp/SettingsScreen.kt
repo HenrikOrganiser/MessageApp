@@ -1,5 +1,16 @@
 package app.messageapp
 
+import java.util.Locale
+import java.time.format.DateTimeFormatter
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,7 +21,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -43,6 +56,8 @@ fun SettingsScreen(app: App, onBack: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf<String?>(null) }
+    var page by rememberSaveable { mutableStateOf<String?>(null) }
+    val scroll = rememberScrollState()
 
     fun work(job: suspend () -> Unit) {
         if (busy) return
@@ -58,9 +73,15 @@ fun SettingsScreen(app: App, onBack: () -> Unit) {
         }
     }
 
+    if (page != null) {
+        BackHandler { page = null }
+        if (page == "notes") NotesPage("Change notes", { page = null }) { ChangeNotesList() }
+        else NotesPage(DataNotes.TITLE, { page = null }) { DataNotesList() }
+        return
+    }
     Scaffold(topBar = { TopBar("Settings", null, onBack = onBack) }) { pad ->
         Column(
-            Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+            Modifier.padding(pad).fillMaxSize().verticalScroll(scroll).padding(16.dp),
             Arrangement.spacedBy(16.dp),
         ) {
             Section("Your chat") {
@@ -68,6 +89,22 @@ fun SettingsScreen(app: App, onBack: () -> Unit) {
                     Text("You are ${app.main.myName}, and you write with ${app.main.otherName}.")
                     Text(linkText(link, app.main.waiting()), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else Text("Not set up yet.")
+            }
+            Section("App lock") {
+                var on by remember { mutableStateOf(app.appLock) }
+                SwitchRow(
+                    "Lock this app",
+                    if (on) "Asks for your fingerprint or PIN when you open the app after more than a minute away." else "Off: the app opens straight away. The phone’s own lock still protects it.",
+                    on, true,
+                ) { app.appLock = it; on = it }
+            }
+            Section("Notifications") {
+                var show by remember { mutableStateOf(app.textWhenLocked) }
+                SwitchRow(
+                    "Show messages on the locked screen",
+                    if (show) "Anyone who can see the phone can read new messages." else "Off: a locked phone only says “New message”.",
+                    show, true,
+                ) { app.textWhenLocked = it; show = it }
             }
             Section("Test partner") {
                 SwitchRow("Test partner", "A chat of its own on this phone only. It never reaches anyone else.", test != null, !busy) { on ->
@@ -86,7 +123,17 @@ fun SettingsScreen(app: App, onBack: () -> Unit) {
                 }
             }
             note?.let { Text(it) }
-            Text("Version ${BuildConfig.VERSION_NAME}", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally) {
+                val update by app.updates.available.collectAsState()
+                val checking by app.updates.busy.collectAsState()
+                val said by app.updates.note.collectAsState()
+                TextButton({ page = "notes" }, Modifier.semantics { onClick("Show change notes", null) }) { Text("Version ${BuildConfig.VERSION_NAME}") }
+                if (update == null) {
+                    OutlinedButton({ app.updates.checkByHand() }, enabled = !checking) { Text("Check for updates") }
+                    said?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                } else UpdateCard(app)
+                TextButton({ page = "data" }) { Text(DataNotes.TITLE) }
+            }
         }
     }
     if (confirm) AlertDialog(
@@ -96,6 +143,67 @@ fun SettingsScreen(app: App, onBack: () -> Unit) {
         confirmButton = { TextButton({ confirm = false; work { app.removeTest() } }) { Text("Remove") } },
         dismissButton = { TextButton({ confirm = false }) { Text("Keep it") } },
     )
+}
+
+@Composable
+private fun NotesPage(title: String, back: () -> Unit, content: @Composable () -> Unit) = Scaffold(topBar = { TopBar(title, null, onBack = back) }) { pad ->
+    Column(Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), Arrangement.spacedBy(16.dp)) { content() }
+}
+
+@Composable
+private fun ChangeNotesList() {
+    Text(underlined(NotePart.read("{Underlined} text is about what the app saves or sends, or where.")))
+    for (r in ChangeNotes.all) Section("Version ${r.version}") {
+        Text(r.date.format(DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.UK)), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        r.notes.forEach { Bullet(underlined(it)) }
+    }
+}
+
+@Composable
+private fun DataNotesList() {
+    val now = BuildConfig.VERSION_NAME
+    if (DataNotes.all.any { p -> p.notes.any { it.version == now } }) Text(underlined(NotePart.read("{Underlined} text is new or changed in version $now.")))
+    for (place in DataNotes.all) Section(place.title) {
+        for (n in place.notes) {
+            if (n.version == now) Bullet(underlined(n.parts), if (n.isNew) "New in $now" else "Changed in $now")
+            else Bullet(AnnotatedString(n.plain))
+        }
+    }
+}
+
+@Composable
+private fun Bullet(text: AnnotatedString, label: String? = null) = Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Text("•")
+    Column {
+        if (label != null) Text(label, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
+        Text(text)
+    }
+}
+
+private fun underlined(parts: List<NotePart>) = buildAnnotatedString {
+    parts.forEach { if (it.marked) withStyle(SpanStyle(textDecoration = TextDecoration.Underline)) { append(it.text) } else append(it.text) }
+}
+
+/** Shows when there is a new version. What is new is only told in the settings, so the chat keeps its room. */
+@Composable
+fun UpdateCard(app: App, short: Boolean = false) {
+    val update by app.updates.available.collectAsState()
+    val busy by app.updates.busy.collectAsState()
+    val said by app.updates.note.collectAsState()
+    val u = update ?: return
+    Card(
+        Modifier.fillMaxWidth().padding(8.dp),
+        colors = CardDefaults.cardColors(MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer),
+    ) {
+        Column(Modifier.padding(16.dp), Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                Text("Version ${u.name} is ready", style = MaterialTheme.typography.titleMedium)
+                Button({ app.updates.install() }, enabled = !busy) { Text("Update") }
+            }
+            said?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+            if (!short && u.notes.isNotBlank()) Text(u.notes, style = MaterialTheme.typography.bodyMedium)
+        }
+    }
 }
 
 @Composable

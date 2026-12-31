@@ -9,45 +9,55 @@ import android.app.PendingIntent
 import android.content.Intent
 import android.content.pm.PackageManager
 
-/** Notifications. While the phone is locked they only say "New message". */
+/**
+ * Notifications. While the phone is locked they only say "New message", unless
+ * the person has chosen to see the messages there too.
+ */
 class Notifier(private val app: App) {
     private val manager = app.getSystemService(NotificationManager::class.java)
     private var shown = emptyMap<String, String>()
 
-    fun createChannel() = manager.createNotificationChannel(
-        NotificationChannel(CHANNEL, "Messages", NotificationManager.IMPORTANCE_HIGH).apply {
-            lockscreenVisibility = Notification.VISIBILITY_PRIVATE
-        }
-    )
+    fun createChannel() {
+        // Version 0.1 had a channel that always hid the text on the locked screen, which can't be changed afterwards.
+        manager.deleteNotificationChannel("messages")
+        manager.createNotificationChannel(NotificationChannel(CHANNEL, "Messages", NotificationManager.IMPORTANCE_HIGH))
+    }
 
     /** Makes the notifications match what is unread. */
     @Synchronized
     fun refresh() {
-        val locked = app.getSystemService(KeyguardManager::class.java).isDeviceLocked
+        val showLocked = app.textWhenLocked
+        val hide = !showLocked && app.getSystemService(KeyguardManager::class.java).isDeviceLocked
         val now = mutableMapOf<String, String>()
         for (space in app.spaces()) {
             val unread = runCatching { space.unread() }.getOrDefault(emptyList())
-            if (unread.isEmpty() || space.open) {
+            val reactions = runCatching { space.unreadReactions() }.getOrDefault(emptyList())
+            if ((unread.isEmpty() && reactions.isEmpty()) || space.open) {
                 manager.cancel(space.name, 1)
                 continue
             }
-            val last = unread.last()
-            val key = "${last.id} ${unread.size} $locked"
+            val last = unread.lastOrNull()
+            val reaction = reactions.lastOrNull()
+            val about = last?.id ?: reaction!!.let { it.message + it.emoji }
+            val key = "$about ${unread.size} $hide $showLocked"
             now[space.name] = key
             if (shown[space.name] == key) continue
-            val isNew = shown[space.name]?.startsWith(last.id) != true
-            val general = builder(space.name, "New message", if (unread.size > 1) "${unread.size} unread" else null)
-            post(space.name, if (locked) general.setSilentIf(!isNew) else {
-                val text = if (last.type == "photo") "Photo" else last.text
+            val isNew = shown[space.name]?.startsWith(about) != true
+            val general = builder(space.name, if (last != null) "New message" else "New reaction", if (unread.size > 1) "${unread.size} unread" else null)
+            post(space.name, if (hide) general.setSilentIf(!isNew) else {
+                val text = if (last != null) words(last) else "${reaction!!.emoji} to: ${space.message(reaction.message)?.let(::words) ?: "your message"}"
                 builder(space.name, space.otherName, if (unread.size > 1) "$text  (${unread.size} unread)" else text)
                     .setStyle(Notification.BigTextStyle())
                     .setPublicVersion(general.build())
+                    .setVisibility(if (showLocked) Notification.VISIBILITY_PUBLIC else Notification.VISIBILITY_PRIVATE)
                     .setSilentIf(!isNew)
             })
         }
         shown = now
         if (now.isNotEmpty()) manager.cancel(MAYBE, 1)
     }
+
+    private fun words(m: Message) = if (m.type == "photo") "Photo" else m.text
 
     /** A signal came, but the Pi couldn't be reached. */
     fun maybe() = post(MAYBE, builder("main", "You may have a new message", "The Pi can't be reached right now."))
@@ -79,7 +89,7 @@ class Notifier(private val app: App) {
     }
 
     private companion object {
-        const val CHANNEL = "messages"
+        const val CHANNEL = "new_messages"
         const val MAYBE = "maybe"
     }
 }

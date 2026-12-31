@@ -6,6 +6,9 @@ import net.zetetic.database.sqlcipher.SQLiteDatabase
 import org.json.JSONObject
 import java.io.File
 
+/** One person's reaction to a message. */
+data class Reaction(val message: String, val mine: Boolean, val emoji: String)
+
 enum class Status { Preparing, Waiting, Sent, Delivered, Read, Failed }
 
 data class Photo(
@@ -17,6 +20,7 @@ data class Photo(
 data class Message(
     val id: String, val mine: Boolean, val device: String, val seq: Long, val type: String,
     val text: String, val at: Long, val status: Status, val photo: Photo?, val saved: Boolean, val unread: Boolean,
+    val reactions: List<Reaction> = emptyList(),
 )
 
 class Outgoing(val n: Long, val id: String, val quiet: Boolean, val blobs: List<String>, val deletes: List<String>, val saved: List<String>, val data: ByteArray)
@@ -46,6 +50,13 @@ class Store(dir: File) {
             db.execSQL("CREATE TABLE seen(device TEXT PRIMARY KEY, seq INTEGER NOT NULL)")
             db.execSQL("CREATE TABLE missing(device TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY(device, seq))")
             db.version = 1
+        }
+        if (db.version == 1) tx {
+            db.execSQL(
+                "CREATE TABLE reaction(message TEXT NOT NULL, person TEXT NOT NULL, mine INTEGER NOT NULL, emoji TEXT NOT NULL, " +
+                    "unread INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(message, person))"
+            )
+            db.version = 2
         }
     }
 
@@ -94,8 +105,26 @@ class Store(dir: File) {
 
     private val columns = "id,mine,device,seq,type,text,at,status,photo,saved,unread"
 
-    fun messages(limit: Int): List<Message> =
-        query("SELECT $columns FROM message WHERE gone=0 ORDER BY at DESC, rowid DESC LIMIT ?", limit, row = ::message)
+    fun messages(limit: Int): List<Message> {
+        val reactions = query("SELECT message,mine,emoji FROM reaction ORDER BY mine", row = ::reaction).groupBy { it.message }
+        return query("SELECT $columns FROM message WHERE gone=0 ORDER BY at DESC, rowid DESC LIMIT ?", limit, row = ::message)
+            .map { m -> reactions[m.id]?.let { m.copy(reactions = it) } ?: m }
+    }
+
+    private fun reaction(c: Cursor) = Reaction(c.getString(0), c.getInt(1) == 1, c.getString(2))
+
+    /** Each person has at most one reaction to a message. An empty one takes it back. */
+    fun react(message: String, person: String, mine: Boolean, emoji: String, unread: Boolean) {
+        if (emoji.isEmpty()) db.execSQL("DELETE FROM reaction WHERE message=? AND person=?", arrayOf<Any>(message, person))
+        else db.execSQL(
+            "INSERT OR REPLACE INTO reaction(message,person,mine,emoji,unread) VALUES(?,?,?,?,?)",
+            arrayOf<Any>(message, person, if (mine) 1 else 0, emoji, if (unread) 1 else 0),
+        )
+    }
+
+    fun unreadReactions(): List<Reaction> = query("SELECT message,mine,emoji FROM reaction WHERE unread=1 ORDER BY rowid", row = ::reaction)
+
+    fun reactionsSeen() = db.execSQL("UPDATE reaction SET unread=0 WHERE unread=1")
 
     fun message(id: String): Message? = query("SELECT $columns FROM message WHERE id=? AND gone=0", id, row = ::message).firstOrNull()
 
@@ -113,7 +142,10 @@ class Store(dir: File) {
         if (to > now) db.execSQL("UPDATE message SET status=? WHERE id=?", arrayOf<Any>(to.name, id))
     }
 
-    fun erase(id: String) = db.execSQL("UPDATE message SET gone=1, text='', photo=NULL, unread=0 WHERE id=?", arrayOf<Any>(id))
+    fun erase(id: String) {
+        db.execSQL("UPDATE message SET gone=1, text='', photo=NULL, unread=0 WHERE id=?", arrayOf<Any>(id))
+        db.execSQL("DELETE FROM reaction WHERE message=?", arrayOf<Any>(id))
+    }
 
     fun queue(id: String, quiet: Boolean, blobs: List<String>, deletes: List<String>, saved: List<String>, data: ByteArray) {
         db.insertOrThrow("outbox", null, ContentValues().apply {

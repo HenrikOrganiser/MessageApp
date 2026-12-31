@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"unicode/utf8"
 
 	"filippo.io/age"
 )
@@ -18,8 +19,8 @@ const MaxFile = 100 << 20
 const signContext = "messageapp/v1/message\n"
 
 // Message is the signed content of one message, receipt or other event.
-// Which fields are used depends on Type: text, photo, receipt, delete, saved
-// or profile.
+// Which fields are used depends on Type: text, photo, reaction, receipt,
+// delete, saved or profile.
 type Message struct {
 	V      int      `json:"v"`
 	Chat   string   `json:"chat"`
@@ -33,6 +34,7 @@ type Message struct {
 	IDs    []string `json:"ids,omitempty"`   // the messages a receipt or saved event is about
 	Refs   []Ref    `json:"refs,omitempty"`  // delete: the messages to remove
 	State  string   `json:"state,omitempty"` // receipt: delivered or read
+	Emoji  string   `json:"emoji,omitempty"` // reaction: empty takes it back
 	Card   *Card    `json:"card,omitempty"`  // profile: lets a restore show names and check signatures
 }
 
@@ -112,6 +114,10 @@ func (m *Message) check() error {
 	case "text", "saved":
 	case "delete":
 		if len(m.Refs) == 0 {
+			return errors.New("the message is not valid")
+		}
+	case "reaction":
+		if len(m.IDs) != 1 || len(m.Emoji) > 32 || !utf8.ValidString(m.Emoji) {
 			return errors.New("the message is not valid")
 		}
 	case "receipt":

@@ -1,5 +1,12 @@
 package app.messageapp
 
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.Dispatchers
+import java.io.File
+import android.widget.Toast
+import android.content.pm.PackageManager
+import android.content.ActivityNotFoundException
 import android.Manifest
 import android.content.Intent
 import android.hardware.biometrics.BiometricManager
@@ -42,15 +49,66 @@ class MainActivity : ComponentActivity() {
     private var wanted by mutableStateOf<String?>(null)
     private var asking: CancellationSignal? = null
 
+    /** The photo being taken, and the chat it is for. The camera app may push this app out of memory meanwhile. */
+    private var shot: Pair<File, String>? = null
+
+    private val takePhoto = registerForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
+        val (file, name) = shot ?: return@registerForActivityResult
+        shot = null
+        val space = app.spaces().firstOrNull { it.name == name }
+        if (!taken || space == null) {
+            file.delete()
+            return@registerForActivityResult
+        }
+        app.scope.launch(Dispatchers.IO) {
+            try {
+                Camera.removePlace(file)
+                space.picked.update { (it + Camera.uri(app, file)).takeLast(10) }
+            } catch (_: Exception) {
+                file.delete()
+                space.problems.emit("The photo couldn’t be read. Try again.")
+            }
+        }
+    }
+
+    private val askCamera = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) openCamera() else {
+            shot = null
+            Toast.makeText(this, "Allow the camera for this app in the phone’s settings to take photos.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun camera(space: Space) {
+        shot = Camera.newFile(this) to space.name
+        if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) openCamera()
+        else askCamera.launch(Manifest.permission.CAMERA)
+    }
+
+    private fun openCamera() {
+        val file = shot?.first ?: return
+        try {
+            takePhoto.launch(Camera.uri(this, file))
+        } catch (_: ActivityNotFoundException) {
+            shot = null
+            Toast.makeText(this, "There is no camera app on this phone.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        shot?.let { (file, name) -> outState.putStringArray("shot", arrayOf(file.path, name)) }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        savedInstanceState?.getStringArray("shot")?.let { (path, name) -> shot = File(path) to name }
         setRecentsScreenshotEnabled(false) // no preview of the chat among recent apps
         wanted = intent.getStringExtra("space")
         setContent {
             AppTheme {
                 Surface(Modifier.fillMaxSize()) {
-                    if (locked) LockScreen(::unlock) else Home(app, wanted) { wanted = null }
+                    if (locked) LockScreen(::unlock) else Home(app, wanted, ::camera) { wanted = null }
                 }
             }
         }
@@ -64,6 +122,11 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         app.spaces().forEach { it.startLive() }
+        app.updates.checkNowAndThen()
+        if (!app.appLock) {
+            locked = false // the phone's own lock is enough
+            return
+        }
         if (asking != null) return // back from the phone's own PIN screen
         if (leftAt == 0L || SystemClock.elapsedRealtime() - leftAt > GRACE) {
             locked = true
@@ -116,7 +179,7 @@ private fun LockScreen(unlock: () -> Unit) = Column(
 }
 
 @Composable
-private fun Home(app: App, wanted: String?, opened: () -> Unit) {
+private fun Home(app: App, wanted: String?, camera: (Space) -> Unit, opened: () -> Unit) {
     val test by app.test.collectAsState()
     val mainPhase by app.main.phase.collectAsState()
     // Before the real chat is set up, the test chat is the one to open.
@@ -147,12 +210,13 @@ private fun Home(app: App, wanted: String?, opened: () -> Unit) {
         return
     }
     val tabs: @Composable () -> Unit = {
+        UpdateCard(app, short = true)
         if (test != null) PrimaryTabRow(if (space.isTest) 1 else 0) {
             Tab(!space.isTest, { chosen = "main" }, text = { Text(if (mainPhase == Phase.Ready) app.main.otherName else "Set up") })
             Tab(space.isTest, { chosen = "test" }, text = { Text("Test partner") })
         }
     }
     val phase by space.phase.collectAsState()
-    if (phase == Phase.Ready) ChatScreen(space, tabs) { settings = true }
+    if (phase == Phase.Ready) ChatScreen(space, tabs, { camera(space) }) { settings = true }
     else SetupScreen(app, space, tabs) { settings = true }
 }
