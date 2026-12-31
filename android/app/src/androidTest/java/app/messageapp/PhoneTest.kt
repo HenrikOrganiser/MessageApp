@@ -165,6 +165,20 @@ class PhoneTest {
         assertEquals("Made up å.pdf", stream.lastPathSegment)
         assertArrayEquals(sound, app.contentResolver.openInputStream(stream)!!.readBytes())
 
+        // Search doesn't care about capitals or the order of the words, and finds files by name.
+        a.sendText("ÅKA skidor på fredag")
+        waitFor("text to find") { b.theirs().any { it.text.startsWith("ÅKA") } }
+        assertEquals("ÅKA skidor på fredag", b.search(listOf("FREDAG", "åka")).single().text)
+        assertEquals(0, b.search(listOf("fredag", "lördag")).size)
+        assertEquals(sent.id, b.search(listOf("made UP å")).single().id)
+        val hello = b.theirs().first { it.text == "Hej å 👋" }
+        assertEquals(b.messages(50).indexOfFirst { it.id == hello.id }, b.newerThan(hello.id))
+        assertEquals(b.messages(50).filter { it.photo != null }.map { it.id }, b.photos().map { it.id })
+        // Like in the notification: once is enough, and again doesn't take it back.
+        b.like(hello.id)
+        b.like(hello.id)
+        waitFor("liked") { a.mine().first { it.id == hello.id }.reactions.singleOrNull()?.emoji == "👍" }
+
         // The place is removed from photos taken in the app, and the rest is left alone.
         val shot = Camera.newFile(app).also { it.writeBytes(file) }
         assertTrue(android.media.ExifInterface(shot.path).getAttribute("GPSLatitude") != null)

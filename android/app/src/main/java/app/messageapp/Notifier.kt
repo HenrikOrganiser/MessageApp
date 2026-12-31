@@ -46,15 +46,24 @@ class Notifier(private val app: App) {
             val general = builder(space.name, if (last != null) "New message" else "New reaction", if (unread.size > 1) "${unread.size} unread" else null)
             post(space.name, if (hide) general.setSilentIf(!isNew) else {
                 val text = if (last != null) words(last) else "${reaction!!.emoji} to: ${space.message(reaction.message)?.let(::words) ?: "your message"}"
-                builder(space.name, space.otherName, if (unread.size > 1) "$text  (${unread.size} unread)" else text)
+                val shows = builder(space.name, space.otherName, if (unread.size > 1) "$text  (${unread.size} unread)" else text)
                     .setStyle(Notification.BigTextStyle())
                     .setPublicVersion(general.build())
                     .setVisibility(if (showLocked) Notification.VISIBILITY_PUBLIC else Notification.VISIBILITY_PRIVATE)
                     .setSilentIf(!isNew)
+                if (last != null) QuickAnswer.buttons(app, space, last).forEach { shows.addAction(it) }
+                shows
             })
         }
         shown = now
         if (now.isNotEmpty()) manager.cancel(MAYBE, 1)
+    }
+
+    /** Shows what was replied. Android wouldn't let go of the notification if it were taken away at once. */
+    @Synchronized
+    fun replied(space: Space, reply: String) {
+        post(space.name, builder(space.name, space.otherName, "You: $reply").setOnlyAlertOnce(true))
+        shown = shown - space.name
     }
 
     private fun words(m: Message) = when (m.type) {

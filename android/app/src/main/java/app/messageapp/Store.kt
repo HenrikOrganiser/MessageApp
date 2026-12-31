@@ -130,6 +130,22 @@ class Store(dir: File) {
             .map { m -> reactions[m.id]?.let { m.copy(reactions = it) } ?: m }
     }
 
+    fun photos(): List<Message> = query("SELECT $columns FROM message WHERE gone=0 AND photo IS NOT NULL ORDER BY at DESC, rowid DESC", row = ::message)
+
+    /** Goes through every text, since the database can't tell that Å and å are the same letter. */
+    fun search(most: Int, fits: (String) -> Boolean): List<Message> {
+        val ids = db.rawQuery("SELECT id,text,doc FROM message WHERE gone=0 AND type IN ('text','file') ORDER BY at DESC, rowid DESC", emptyArray<String>()).use { c ->
+            buildList { while (size < most && c.moveToNext()) if (fits(c.getString(2)?.let { docFrom(it).name } ?: c.getString(1))) add(c.getString(0)) }
+        }
+        return ids.mapNotNull(::message)
+    }
+
+    /** How many messages are newer than this one. */
+    fun newerThan(id: String): Int =
+        query("SELECT COUNT(*) FROM message m, message x WHERE x.id=? AND m.gone=0 AND (m.at > x.at OR (m.at = x.at AND m.rowid > x.rowid))", id) { it.getInt(0) }.first()
+
+    fun myReaction(message: String): String? = query("SELECT emoji FROM reaction WHERE message=? AND mine=1", message) { it.getString(0) }.firstOrNull()
+
     private fun reaction(c: Cursor) = Reaction(c.getString(0), c.getInt(1) == 1, c.getString(2))
 
     /** Each person has at most one reaction to a message. An empty one takes it back. */

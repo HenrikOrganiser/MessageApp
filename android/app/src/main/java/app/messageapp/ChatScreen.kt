@@ -20,10 +20,11 @@ import androidx.activity.result.contract.ActivityResultContracts.PickMultipleVis
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.rememberTransformableState
-import androidx.compose.foundation.gestures.transformable
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -74,7 +75,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -85,11 +85,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
@@ -114,9 +111,9 @@ import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TopBar(title: String, subtitle: String?, onBack: (() -> Unit)? = null, onSettings: (() -> Unit)? = null) = TopAppBar(
+fun TopBar(title: String, subtitle: String?, onBack: (() -> Unit)? = null, onSettings: (() -> Unit)? = null, onTitle: (() -> Unit)? = null) = TopAppBar(
     title = {
-        Column {
+        Column(if (onTitle == null) Modifier else Modifier.fillMaxWidth().clickable(onClickLabel = "Photos and search", onClick = onTitle)) {
             Text(title, style = MaterialTheme.typography.titleLarge)
             if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -127,9 +124,9 @@ fun TopBar(title: String, subtitle: String?, onBack: (() -> Unit)? = null, onSet
 
 private val british = Locale.UK
 private val clock = DateTimeFormatter.ofPattern("HH:mm", british)
-private fun day(at: Long): LocalDate = Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).toLocalDate()
-private fun time(at: Long): String = Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).format(clock)
-private fun dayName(d: LocalDate): String = when (d) {
+fun day(at: Long): LocalDate = Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).toLocalDate()
+fun time(at: Long): String = Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).format(clock)
+fun dayName(d: LocalDate): String = when (d) {
     LocalDate.now() -> "Today"
     LocalDate.now().minusDays(1) -> "Yesterday"
     else -> d.format(DateTimeFormatter.ofPattern(if (d.year == LocalDate.now().year) "EEEE d MMMM" else "d MMMM yyyy", british))
@@ -158,6 +155,11 @@ fun ChatScreen(space: Space, tabs: @Composable () -> Unit, onCamera: () -> Unit,
         withContext(Dispatchers.IO) { runCatching { space.waiting() to space.missing() } }.onSuccess { value = it }
     }
     var viewing by remember(space) { mutableStateOf<Message?>(null) }
+    var about by rememberSaveable(space.name) { mutableStateOf(false) }
+    var album by remember(space) { mutableStateOf<Pair<List<Message>, Int>?>(null) }
+    var goTo by remember(space) { mutableStateOf<String?>(null) }
+    var pointedAt by remember(space) { mutableStateOf<String?>(null) }
+    val onChat = viewing == null && !about
     val picked by space.picked.collectAsState()
     var original by remember(space) { mutableStateOf(false) }
     var text by rememberSaveable(space.name) { mutableStateOf("") }
@@ -184,7 +186,8 @@ fun ChatScreen(space: Space, tabs: @Composable () -> Unit, onCamera: () -> Unit,
         resumed = true
         onPauseOrDispose { space.open = false; resumed = false }
     }
-    LaunchedEffect(messages, resumed) {
+    LaunchedEffect(messages, resumed, onChat) {
+        if (!onChat) return@LaunchedEffect
         val seen = messages.filter { it.unread }.map { it.id }
         if (resumed && seen.isNotEmpty()) withContext(Dispatchers.IO) { space.read(seen) }
         if (resumed) withContext(Dispatchers.IO) { space.reactionsSeen() }
@@ -193,6 +196,20 @@ fun ChatScreen(space: Space, tabs: @Composable () -> Unit, onCamera: () -> Unit,
     // Follow the conversation, unless the reader has scrolled up. My own messages always show.
     val newest = messages.firstOrNull()
     LaunchedEffect(newest?.id) { if (newest != null && (newest.mine || list.firstVisibleItemIndex < 3)) list.scrollToItem(0) }
+    // Shows a message that was searched for, with what was written around it.
+    LaunchedEffect(goTo, messages) {
+        val id = goTo ?: return@LaunchedEffect
+        val at = messages.indexOfFirst { it.id == id }
+        if (at < 0) {
+            val newer = withContext(Dispatchers.IO) { space.newerThan(id) }
+            if (newer + 50 > limit) limit = newer + 50 else goTo = null // it was deleted
+            return@LaunchedEffect
+        }
+        list.scrollToItem(at + if (preparing > 0) 1 else 0, -list.layoutInfo.viewportSize.height / 3)
+        pointedAt = id
+        goTo = null
+    }
+    LaunchedEffect(pointedAt) { if (pointedAt != null) { delay(2500); pointedAt = null } }
 
     fun save(m: Message) = scope.launch {
         val said = try {
@@ -228,13 +245,31 @@ fun ChatScreen(space: Space, tabs: @Composable () -> Unit, onCamera: () -> Unit,
     viewing?.let { chosen ->
         val m = messages.firstOrNull { it.id == chosen.id } ?: chosen
         if (m.doc != null) PdfScreen(space, m.doc, { KeepButtons(m, { save(m) }) { give(m, it) } }, { give(m, Way.Open) }) { viewing = null }
-        else if (m.photo != null) PhotoScreen(space, m, { KeepButtons(m, { save(m) }) { give(m, it) } }) { viewing = null }
+        else if (m.photo != null) PhotoScreen(space, listOf(m), 0, { KeepButtons(it, { save(it) }) { way -> give(it, way) } }) { viewing = null }
         else viewing = null // deleted while it was open
         return
     }
 
+    fun show(m: Message) {
+        album = null
+        about = false
+        goTo = m.id
+    }
+    album?.let { (all, first) ->
+        PhotoScreen(space, all, first, { m ->
+            val now = messages.firstOrNull { it.id == m.id } ?: m
+            TextButton({ show(m) }) { Text("Show in chat") }
+            KeepButtons(now, { save(now) }) { give(now, it) }
+        }) { album = null }
+        return
+    }
+    if (about) {
+        AboutChat(space, { all, i -> album = all to i }, ::show) { about = false }
+        return
+    }
+
     Scaffold(topBar = {
-        Column { TopBar(space.otherName, linkText(link, counts.first), onSettings = onSettings); tabs() }
+        Column { TopBar(space.otherName, linkText(link, counts.first), onSettings = onSettings, onTitle = { about = true }); tabs() }
     }) { pad ->
         Column(Modifier.padding(pad).consumeWindowInsets(pad).fillMaxSize().imePadding()) {
             if (counts.second > 0) Note(if (counts.second == 1) "One message from ${space.otherName} is missing." else "${counts.second} messages from ${space.otherName} are missing.")
@@ -243,7 +278,8 @@ fun ChatScreen(space: Space, tabs: @Composable () -> Unit, onCamera: () -> Unit,
                     Text("Preparing…", Modifier.fillMaxWidth().padding(8.dp), textAlign = TextAlign.End, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 itemsIndexed(messages, { _, m -> m.id }) { i, m ->
-                    Column(Modifier.fillMaxWidth()) {
+                    val mark by animateColorAsState(if (pointedAt == m.id) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent, tween(600))
+                    Column(Modifier.fillMaxWidth().background(mark, RoundedCornerShape(12.dp))) {
                         if (i == messages.lastIndex || day(messages[i + 1].at) != day(m.at)) {
                             Text(dayName(day(m.at)), Modifier.fillMaxWidth().padding(vertical = 12.dp), textAlign = TextAlign.Center, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
@@ -520,53 +556,52 @@ private fun statusText(s: Status) = when (s) {
 }
 
 @Composable
-private fun Preview(space: Space, p: Photo) {
+private fun Preview(space: Space, p: Photo) =
+    Thumb(space, p, Modifier.size(width = 260.dp, height = (260f * p.height / p.width.coerceAtLeast(1)).coerceIn(90f, 340f).dp))
+
+/** The small version of a photo. */
+@Composable
+fun Thumb(space: Space, p: Photo, modifier: Modifier) {
     val changes by space.changes.collectAsState()
-    val shape = Modifier.size(width = 260.dp, height = (260f * p.height / p.width.coerceAtLeast(1)).coerceIn(90f, 340f).dp)
     val picture by produceState(previews[p.thumbId], p.thumbId, if (previews[p.thumbId] == null) changes else 0) {
         if (value == null) value = withContext(Dispatchers.IO) {
             runCatching { Photos.thumbnail(space.photoBytes(p, true)) }.getOrNull()?.also { previews.put(p.thumbId, it) }
         }
     }
     val shown = picture
-    if (shown != null) Image(shown.asImageBitmap(), "Photo", shape, contentScale = ContentScale.Crop)
-    else Box(shape.semantics { contentDescription = "Photo, not loaded yet" }, Alignment.Center) { CircularProgressIndicator(Modifier.size(28.dp)) }
+    if (shown != null) Image(shown.asImageBitmap(), "Photo", modifier, contentScale = ContentScale.Crop)
+    else Box(modifier.semantics { contentDescription = "Photo, not loaded yet" }, Alignment.Center) { CircularProgressIndicator(Modifier.size(28.dp)) }
+}
+
+/** One photo at a time. Swipe to see the others. */
+@Composable
+private fun PhotoScreen(space: Space, photos: List<Message>, first: Int, buttons: @Composable (Message) -> Unit, close: () -> Unit) {
+    val pager = rememberPagerState(first) { photos.size }
+    BackHandler(onBack = close)
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        ZoomPager(pager, Modifier.fillMaxSize()) { n, zoomed -> FullPhoto(space, photos[n].photo!!, zoomed) }
+        Row(Modifier.fillMaxWidth().statusBarsPadding().padding(8.dp), Arrangement.SpaceBetween) {
+            IconButton(close, Modifier.background(Color(0x66000000), RoundedCornerShape(24.dp))) { Icon(painterResource(R.drawable.ic_close), "Close", tint = Color.White) }
+            Surface(shape = RoundedCornerShape(24.dp)) { Row { buttons(photos[pager.currentPage]) } }
+        }
+    }
 }
 
 @Composable
-private fun PhotoScreen(space: Space, m: Message, buttons: @Composable () -> Unit, close: () -> Unit) {
-    val p = m.photo!!
+private fun FullPhoto(space: Space, p: Photo, zoomed: Modifier) {
     var error by remember { mutableStateOf<String?>(null) }
     val picture by produceState(previews[p.thumbId], p.fullId) {
         try {
             value = withContext(Dispatchers.IO) { Photos.decode(space.photoBytes(p, false), 3000) }
         } catch (_: java.io.IOException) {
             error = "The full photo can’t be fetched right now."
-        } catch (_: Throwable) {
+        } catch (e: Throwable) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
             error = "The full photo can’t be shown on this phone."
         }
     }
-    var zoom by remember { mutableFloatStateOf(1f) }
-    var move by remember { mutableStateOf(Offset.Zero) }
-    val state = rememberTransformableState { z, pan, _ ->
-        zoom = (zoom * z).coerceIn(1f, 8f)
-        move = if (zoom == 1f) Offset.Zero else move + pan
-    }
-    BackHandler(onBack = close)
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
-        picture?.let {
-            Image(
-                it.asImageBitmap(), "Photo",
-                Modifier.fillMaxSize().pointerInput(Unit) {
-                    detectTapGestures(onDoubleTap = { zoom = if (zoom > 1f) 1f else 2.5f; move = Offset.Zero })
-                }.transformable(state).graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = move.x; translationY = move.y },
-                contentScale = ContentScale.Fit,
-            )
-        }
-        Row(Modifier.fillMaxWidth().statusBarsPadding().padding(8.dp), Arrangement.SpaceBetween) {
-            IconButton(close, Modifier.background(Color(0x66000000), RoundedCornerShape(24.dp))) { Icon(painterResource(R.drawable.ic_close), "Close", tint = Color.White) }
-            Surface(shape = RoundedCornerShape(24.dp)) { buttons() }
-        }
+    Box(Modifier.fillMaxSize()) {
+        picture?.let { Image(it.asImageBitmap(), "Photo", Modifier.fillMaxSize().then(zoomed), contentScale = ContentScale.Fit) }
         error?.let { Text(it, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(24.dp), color = Color.White) }
     }
 }

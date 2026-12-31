@@ -21,6 +21,11 @@ class Release(val version: String, val date: LocalDate, notes: List<String>) {
  */
 object ChangeNotes {
     val all = listOf(
+        release("0.5", "2026-12-31",
+            "Like or reply straight from the notification. On a locked phone you unlock it first. The buttons only show together with the message, so not while the notification just says New message.",
+            "Tap the name at the top of the chat to see all the photos. Swipe between them, and tap Show in chat to see what was written around one.",
+            "Search the messages on the same page. Tap one you find to go to it in the chat.",
+        ),
         release("0.4", "2026-12-31",
             "Send any file, up to 50 MB: tap the paperclip in the message field. {Files are encrypted on the phone and saved like photos.}",
             "Files are sent exactly as they are. A photo sent with the paperclip may therefore say where it was taken, unlike one sent with the photo button.",

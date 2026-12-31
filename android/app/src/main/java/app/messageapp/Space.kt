@@ -326,6 +326,12 @@ class Space(private val app: App, val name: String) {
         queued()
     }
 
+    /** From the notification. Liking twice doesn't take it back. */
+    fun like(id: String) {
+        val m = store.message(id) ?: return
+        if (store.myReaction(id) != LIKE) react(m, LIKE)
+    }
+
     fun unreadReactions() = if (phase.value == Phase.Ready) store.unreadReactions() else emptyList()
     fun message(id: String) = store.message(id)
 
@@ -369,6 +375,9 @@ class Space(private val app: App, val name: String) {
 
     fun messages(limit: Int) = store.messages(limit)
     fun unread() = if (phase.value == Phase.Ready) store.unread() else emptyList()
+    fun photos() = store.photos()
+    fun search(words: List<String>) = store.search(MOST_FOUND) { Search.matches(it, words) }
+    fun newerThan(id: String) = store.newerThan(id)
     fun missing() = store.missing()
     fun waiting() = store.waiting()
 
@@ -628,8 +637,10 @@ class Space(private val app: App, val name: String) {
         api?.json("POST", "/v1/push", JSONObject().put("token", token).toString().toByteArray())
     }
 
-    private companion object {
-        const val AUTO_FETCH = 6_000_000L
+    companion object {
+        const val MOST_FOUND = 200
+        private const val LIKE = "👍"
+        private const val AUTO_FETCH = 6_000_000L
     }
 }
 

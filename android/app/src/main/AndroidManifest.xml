@@ -41,6 +41,7 @@
             </intent-filter>
         </service>
 
+        <receiver android:name=".QuickAnswer" android:exported="false" />
         <receiver android:name=".InstallReceiver" android:exported="false" />
 
         <provider
