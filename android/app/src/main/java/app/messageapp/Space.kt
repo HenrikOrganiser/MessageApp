@@ -1,0 +1,535 @@
+package app.messageapp
+
+import android.net.Uri
+import android.util.Base64
+import android.util.Log
+import app.messageapp.go.core.Core
+import app.messageapp.go.testpartner.Partner
+import app.messageapp.go.testpartner.Testpartner
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.io.RandomAccessFile
+import java.util.concurrent.ConcurrentHashMap
+
+enum class Phase { New, Recovery, Invite, ShowCard, Ready }
+
+enum class Link { Unknown, Up, Down, Removed }
+
+/**
+ * One chat with its own keys, storage and server. There are two: the real one,
+ * and the one with the test partner. They share nothing.
+ */
+class Space(private val app: App, val name: String) {
+    val isTest = name == "test"
+    private val dir = app.folder(name)
+    private val files = File(dir, "files").apply { mkdirs() }
+    private val store = Store(dir)
+    private val partner: Partner? = if (isTest) Testpartner.start(File(dir, "partner").path) else null
+
+    /** Goes up each time something changed that the screen may show. */
+    val changes = MutableStateFlow(0)
+    val phase = MutableStateFlow(Phase.valueOf(store["phase"] ?: "New"))
+    val link = MutableStateFlow(Link.Unknown)
+    val preparing = MutableStateFlow(0)
+    val problems = MutableSharedFlow<String>(extraBufferCapacity = 8)
+
+    /** The chat is on the screen, and the app is unlocked. */
+    @Volatile var open = false
+
+    private var api = makeApi()
+    private val flushing = Mutex()
+    private val pulling = Mutex()
+    private val fetching = ConcurrentHashMap<String, Mutex>()
+    private val kick = Channel<Unit>(Channel.CONFLATED)
+    private var live: Job? = null
+
+    private val identity get() = store["identity"]!!
+    private val cards get() = store["cards"]!!
+    private val chat get() = store["chat"]!!
+    private val recovery get() = store["recovery"]!!
+    private val myCard get() = JSONObject(store["card"]!!)
+    private val device get() = myCard.getString("d")
+
+    val myName: String get() = store["card"]?.let { JSONObject(it).getString("n") } ?: ""
+    val otherName: String
+        get() = store["cards"]?.let(::JSONArray)?.objects()?.firstOrNull { it.getString("p") != myCard.getString("p") }?.getString("n") ?: ""
+    val pushValues: JSONObject? get() = store["push"]?.let(::JSONObject)
+
+    private fun makeApi() = store["identity"]?.let { Api({ partner?.url() ?: store["url"]!! }, it, device) }
+
+    private fun changed() = changes.update { it + 1 }
+
+    private fun enter(p: Phase) {
+        store["phase"] = p.name
+        phase.value = p
+    }
+
+    // --- Setting up ---
+
+    /** Reads a setup code and registers this phone with the server. */
+    fun begin(code: String, myName: String) {
+        val s = JSONObject(Core.decodeSetup(code))
+        if (!s.has("u") || !s.has("c")) throw IOException("This code belongs to the other step. Scan the one shown by the Pi or by the other phone.")
+        store.tx {
+            if (store["code"] != s.getString("c")) {
+                val id = Core.newIdentity()
+                store["identity"] = id
+                store["card"] = Core.makeCard(id, Core.newID(), myName)
+                store["code"] = s.getString("c")
+            }
+            store["url"] = s.getString("u").trimEnd('/')
+            store["push"] = s.optJSONObject("f")?.toString()
+        }
+        api = makeApi()
+        val card = myCard
+        val body = JSONObject().put("code", s.getString("c")).put("person", card.getString("p")).put("age", card.getString("a")).put("sign", card.getString("s"))
+        try {
+            api!!.json("POST", "/v1/join", body.toString().toByteArray())
+        } catch (e: Refused) {
+            throw IOException(if (e.code == "code") "This code has already been used or is too old. Ask for a new one." else "The Pi refused the code (${e.code}).")
+        }
+        if (s.has("h")) {
+            val theirs = s.getJSONArray("k")
+            store.tx {
+                store["chat"] = s.getString("h")
+                store["recovery"] = s.getString("r")
+                store["cards"] = JSONArray(theirs.objects() + card).toString()
+                enter(Phase.ShowCard)
+            }
+        } else {
+            store.tx {
+                store["chat"] = Core.newID()
+                enter(Phase.Recovery)
+            }
+        }
+    }
+
+    /** Only the public half of the recovery key is kept. */
+    fun confirmRecovery(recoveryKey: String) = store.tx {
+        store["recovery"] = Core.recoveryRecipient(recoveryKey)
+        enter(Phase.Invite)
+    }
+
+    /** The code for the other phone. */
+    fun invite(): String {
+        val code = api!!.json("POST", "/v1/invites").getString("code")
+        val s = JSONObject().put("u", store["url"]).put("c", code).put("h", chat).put("r", recovery).put("k", JSONArray().put(myCard))
+        pushValues?.let { s.put("f", it) }
+        return Core.encodeSetup(s.toString())
+    }
+
+    fun cardCode(): String = Core.encodeSetup(JSONObject().put("k", JSONArray().put(myCard)).toString())
+
+    /** Trusts the phone whose code was just scanned. */
+    fun addOther(code: String) {
+        val s = JSONObject(Core.decodeSetup(code))
+        val theirs = s.optJSONArray("k")?.objects().orEmpty()
+        if (s.has("c") || theirs.size != 1 || theirs[0].getString("d") == device) {
+            throw IOException("This isn't the right code. Scan the one that the other phone shows after it has scanned yours.")
+        }
+        store.tx { store["cards"] = JSONArray(listOf(myCard) + theirs).toString() }
+        finish()
+    }
+
+    fun finish() {
+        store.tx {
+            // Tells a later restore who is who. It holds only public keys and the name.
+            enqueue("profile", quiet = true) { put("card", myCard) }
+            enter(Phase.Ready)
+        }
+        app.scope.launch { SyncWorker.now(app) }
+        Push.start(app)
+    }
+
+    /** Pairs with the test partner in the same way as with a real phone. */
+    fun setUpTest() {
+        if (phase.value == Phase.Ready) return
+        begin(partner!!.setupCode(), "Me")
+        partner.accept(cardCode())
+        finish()
+    }
+
+    // --- The test partner ---
+
+    var piOff: Boolean
+        get() = partner?.off() ?: false
+        set(value) {
+            partner?.setOff(value)
+            if (!value) kick.trySend(Unit)
+        }
+
+    fun partnerWrites(kind: String) = partner!!.sayHello(kind)
+
+    fun destroy() {
+        stopLive()
+        partner?.stop()
+        store.close()
+        dir.deleteRecursively()
+    }
+
+    // --- Writing ---
+
+    /** Signs and encrypts an event and puts it in the queue, all or nothing. */
+    private fun enqueue(
+        type: String, quiet: Boolean, id: String = Core.newID(), at: Long = System.currentTimeMillis(), blobs: List<String> = emptyList(),
+        deletes: List<String> = emptyList(), saved: List<String> = emptyList(), fill: JSONObject.() -> Unit,
+    ): Long = store.tx {
+        val seq = store.nextSeq()
+        val m = JSONObject().put("chat", chat).put("id", id).put("type", type).put("device", device).put("seq", seq).put("at", at).apply(fill)
+        store.queue(id, quiet, blobs, deletes, saved, Core.sealMessage(identity, cards, recovery, m.toString()))
+        seq
+    }
+
+    private fun queued() {
+        changed()
+        kick.trySend(Unit)
+        SyncWorker.now(app)
+    }
+
+    fun sendText(text: String) {
+        val id = Core.newID()
+        val at = System.currentTimeMillis()
+        store.tx {
+            val seq = enqueue("text", false, id, at) { put("text", text) }
+            store.insert(Message(id, true, device, seq, "text", text, at, Status.Waiting, null, false, false), null)
+        }
+        queued()
+    }
+
+    fun sendPhotos(uris: List<Uri>, original: Boolean) {
+        preparing.update { it + uris.size }
+        app.scope.launch(Dispatchers.IO) {
+            for (uri in uris) {
+                try {
+                    sendPhoto(Photos.prepare(app, uri, original), original)
+                } catch (e: Throwable) { // also running out of memory
+                    Log.w("photo", "prepare failed: ${e.javaClass.simpleName}")
+                    problems.tryEmit("A photo couldn't be read and wasn't sent.")
+                } finally {
+                    preparing.update { it - 1 }
+                }
+            }
+        }
+    }
+
+    fun sendPhoto(p: Prepared, original: Boolean) {
+        fun file(plain: ByteArray): JSONObject {
+            val id = Core.newID()
+            val sealed = Core.sealFile(cards, recovery, plain)
+            FileOutputStream(File(files, id)).use { it.write(sealed); it.fd.sync() }
+            store["sha:$id"] = Core.shA256(sealed)
+            return JSONObject().put("id", id).put("size", plain.size).put("sha256", Core.shA256(plain))
+        }
+        val full = file(p.full)
+        val thumb = file(p.thumb)
+        val photo = JSONObject().put("full", full).put("thumb", thumb).put("w", p.width).put("h", p.height).put("mime", p.mime)
+        if (original) photo.put("original", true)
+        val id = Core.newID()
+        val at = System.currentTimeMillis()
+        store.tx {
+            val seq = enqueue("photo", false, id, at, blobs = listOf(thumb.getString("id"), full.getString("id"))) { put("photo", photo) }
+            store.insert(Message(id, true, device, seq, "photo", "", at, Status.Waiting, null, false, false), photo.toString())
+        }
+        queued()
+    }
+
+    fun delete(m: Message) {
+        if (!m.mine) return
+        store.tx {
+            enqueue("delete", true, deletes = listOf(m.id)) {
+                put("refs", JSONArray().put(JSONObject().put("id", m.id).put("device", m.device).put("seq", m.seq)))
+            }
+            store.erase(m.id)
+            // The files go once the server has the deletion, since the message itself may still be waiting.
+            store["erase:${m.id}"] = m.photo?.let { "${it.thumbId},${it.fullId}" }
+        }
+        queued()
+    }
+
+    /** Called when messages have been on the open chat screen. */
+    fun read(ids: List<String>) {
+        if (ids.isEmpty()) return
+        store.tx {
+            store.markRead(ids)
+            enqueue("receipt", true) { put("state", "read").put("ids", JSONArray(ids)) }
+        }
+        queued()
+        app.scope.launch { app.notifier.refresh() }
+    }
+
+    fun saveToGallery(m: Message) {
+        val photo = m.photo ?: return
+        Photos.saveToGallery(app, photoBytes(photo, false), photo.mime, m.at)
+        store.tx {
+            store.markSaved(m.id)
+            enqueue("saved", true, saved = listOf(m.id)) { put("ids", JSONArray().put(m.id)) }
+        }
+        queued()
+    }
+
+    // --- Reading ---
+
+    fun messages(limit: Int) = store.messages(limit)
+    fun unread() = if (phase.value == Phase.Ready) store.unread() else emptyList()
+    fun missing() = store.missing()
+    fun waiting() = store.waiting()
+
+    /** The decrypted photo. It stays in memory and is never written to disk. */
+    fun photoBytes(p: Photo, thumb: Boolean): ByteArray {
+        val id = if (thumb) p.thumbId else p.fullId
+        fetch(id)
+        val file = File(files, id)
+        try {
+            return Core.openFile(identity, file.readBytes(), if (thumb) p.thumbSha else p.fullSha)
+        } catch (e: Exception) {
+            // Damaged on the phone: fetch it again next time, unless this phone still has to send it.
+            if (store["sha:$id"] == null) file.delete()
+            throw e
+        }
+    }
+
+    fun hasFull(p: Photo) = File(files, p.fullId).exists()
+
+    private fun fetch(id: String) {
+        val target = File(files, id)
+        val lock = fetching.getOrPut(id) { Mutex() }
+        kotlinx.coroutines.runBlocking {
+            lock.withLock { if (!target.exists()) api!!.download("/v1/blobs/$id", target) }
+        }
+    }
+
+    // --- Talking to the server ---
+
+    /** Sends what is waiting and fetches what is new. Used in the background. */
+    suspend fun sync(): Boolean = withContext(Dispatchers.IO) {
+        if (phase.value != Phase.Ready) return@withContext true
+        try {
+            flushing.withLock { flush() }
+            // While the app is open, the open chat fetches by itself.
+            if (live?.isActive != true) pulling.withLock { do { val more = pull(0) } while (more) }
+            flushing.withLock { flush() } // the "delivered" receipts
+            link.value = Link.Up
+            true
+        } catch (e: IOException) {
+            failed(e)
+            false
+        }
+    }
+
+    private fun failed(e: IOException) {
+        if (e is Refused && e.code == "unknown_device") link.value = Link.Removed
+        else link.value = Link.Down
+    }
+
+    /** Keeps the chat up to date for as long as the app is on the screen. */
+    fun startLive() {
+        if (live?.isActive == true) return
+        live = app.scope.launch(Dispatchers.IO) {
+            launch { flushLoop() }
+            launch { pullLoop() }
+        }
+        kick.trySend(Unit)
+    }
+
+    fun stopLive() {
+        live?.cancel()
+        live = null
+        api?.letGo()
+    }
+
+    private suspend fun CoroutineScope.flushLoop() {
+        var pause = 2_000L
+        while (isActive) {
+            if (phase.value == Phase.Ready && store.hasOutgoing()) {
+                try {
+                    flushing.withLock { flush() }
+                    pause = 2_000
+                } catch (e: IOException) {
+                    failed(e)
+                    withTimeoutOrNull(pause) { kick.receive() }
+                    pause = minOf(pause * 2, 30_000)
+                    continue
+                }
+            }
+            kick.receive()
+        }
+    }
+
+    private suspend fun CoroutineScope.pullLoop() {
+        var pause = 1_000L
+        while (isActive) {
+            if (phase.value != Phase.Ready) {
+                delay(300)
+                continue
+            }
+            try {
+                val before = link.value
+                pulling.withLock {
+                    if (before != Link.Up) {
+                        pull(0)
+                        link.value = Link.Up
+                        kick.trySend(Unit)
+                    } else pull(25)
+                }
+                pause = 1_000
+            } catch (e: IOException) {
+                if (!isActive) return
+                failed(e)
+                delay(pause)
+                pause = minOf(pause * 2, 20_000)
+            }
+        }
+    }
+
+    private fun flush() {
+        val api = api ?: return
+        while (true) {
+            val o = store.nextOutgoing() ?: return
+            try {
+                o.blobs.forEach { upload(api, it) }
+                api.json("POST", "/v1/events", JSONObject().put("id", o.id).put("quiet", o.quiet).put("blobs", JSONArray(o.blobs))
+                    .put("deletes", JSONArray(o.deletes)).put("saved", JSONArray(o.saved))
+                    .put("data", Base64.encodeToString(o.data, Base64.NO_WRAP)).toString().toByteArray())
+            } catch (e: Refused) {
+                // These can't be cured by trying again. Everything else is kept and tried later.
+                if (e.status == 413 || e.code == "taken" || (e.status == 400 && e.code != "body")) {
+                    Log.w("sync", "refused: ${e.code}")
+                    store.tx { store.advance(o.id, Status.Failed); store.sent(o.n) }
+                    changed()
+                    continue
+                }
+                throw e
+            }
+            store.tx {
+                store.sent(o.n)
+                store.advance(o.id, Status.Sent)
+                o.blobs.forEach { store["sha:$it"] = null }
+            }
+            o.deletes.forEach { id ->
+                store["erase:$id"]?.split(",")?.forEach { File(files, it).delete() }
+                store["erase:$id"] = null
+            }
+            changed()
+        }
+    }
+
+    private fun upload(api: Api, id: String) {
+        val sha = store["sha:$id"] ?: return // already confirmed
+        val file = File(files, id)
+        val total = file.length()
+        val status = api.json("GET", "/v1/blobs/$id/status")
+        if (status.getBoolean("complete")) return
+        var offset = status.getLong("received")
+        RandomAccessFile(file, "r").use { f ->
+            while (offset < total) {
+                val part = ByteArray(minOf(1L shl 20, total - offset).toInt())
+                f.seek(offset)
+                f.readFully(part)
+                offset = try {
+                    api.json("POST", "/v1/blobs/$id?offset=$offset&sha256=$sha&total=$total", part).getLong("received")
+                } catch (e: Refused) {
+                    if (e.code != "offset") throw e
+                    if (e.body.getBoolean("complete")) return
+                    e.body.getLong("received")
+                }
+            }
+        }
+    }
+
+    /** Fetches one batch. Returns true if there is more. */
+    private fun pull(wait: Int): Boolean {
+        val api = api ?: return false
+        val after = store["cursor"]?.toLong() ?: 0
+        val answer = api.json("GET", "/v1/events?after=$after&wait=$wait", holdSeconds = wait)
+        val events = answer.getJSONArray("events").objects()
+        val fetch = mutableListOf<String>()
+        store.tx {
+            val delivered = mutableListOf<String>()
+            for (e in events) receive(e, delivered, fetch)
+            store["cursor"] = answer.getLong("next").toString()
+            if (delivered.isNotEmpty()) enqueue("receipt", true) { put("state", "delivered").put("ids", JSONArray(delivered)) }
+        }
+        if (events.isNotEmpty()) {
+            changed()
+            kick.trySend(Unit)
+            app.scope.launch { app.notifier.refresh() }
+        }
+        // Photos that fail here are fetched when they are looked at.
+        for (id in fetch) runCatching { fetch(id) }.onSuccess { changed() }
+        return answer.getBoolean("more")
+    }
+
+    private fun receive(e: JSONObject, delivered: MutableList<String>, fetch: MutableList<String>) {
+        val id = e.getString("id")
+        val from = e.getString("device")
+        if (from == device || store.known(id)) return
+        val m = try {
+            JSONObject(Core.openMessage(identity, cards, chat, id, from, Base64.decode(e.getString("data"), Base64.DEFAULT)))
+        } catch (x: Exception) {
+            if (x is CancellationException) throw x
+            // Never shown as if it came from the other person, and it doesn't stop what comes after it.
+            store.insert(Message(id, false, from, 0, "problem", x.message ?: "", e.getLong("at"), Status.Read, null, false, false), null)
+            return
+        }
+        val seq = m.getLong("seq")
+        store.arrived(from, seq)
+        val ids = m.optJSONArray("ids")?.let { a -> List(a.length()) { a.getString(it) } }.orEmpty()
+        when (m.getString("type")) {
+            "text", "photo" -> {
+                val photo = m.optJSONObject("photo")
+                store.insert(
+                    Message(id, false, from, seq, m.getString("type"), m.optString("text"), e.getLong("at"), Status.Delivered, null, false, true),
+                    photo?.toString(),
+                )
+                delivered += id
+                if (photo != null) photoFrom(photo.toString()).let { p ->
+                    fetch += p.thumbId
+                    if (p.fullSize < AUTO_FETCH) fetch += p.fullId
+                }
+            }
+            "receipt" -> ids.forEach { store.advance(it, if (m.getString("state") == "read") Status.Read else Status.Delivered) }
+            "delete" -> m.optJSONArray("refs")?.objects().orEmpty().forEach { r ->
+                val old = store.message(r.getString("id"))
+                // Only the sender may delete.
+                if (old != null && samePerson(old.device, from)) {
+                    store.erase(old.id)
+                    old.photo?.let { File(files, it.thumbId).delete(); File(files, it.fullId).delete() }
+                }
+                if (samePerson(r.getString("device"), from)) store.explained(r.getString("device"), r.getLong("seq"))
+            }
+        }
+    }
+
+    private fun samePerson(a: String, b: String): Boolean {
+        val person = JSONArray(cards).objects().associate { it.getString("d") to it.getString("p") }
+        return a == b || (person[a] != null && person[a] == person[b])
+    }
+
+    fun registerPush(token: String) {
+        api?.json("POST", "/v1/push", JSONObject().put("token", token).toString().toByteArray())
+    }
+
+    private companion object {
+        const val AUTO_FETCH = 6_000_000L
+    }
+}
+
+fun JSONArray.objects(): List<JSONObject> = List(length()) { getJSONObject(it) }

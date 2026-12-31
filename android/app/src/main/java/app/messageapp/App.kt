@@ -1,0 +1,76 @@
+package app.messageapp
+
+import android.app.Application
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.util.Log
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import java.io.File
+
+class App : Application() {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, e ->
+        // For example work that was under way when the test chat was removed.
+        Log.w("app", "background work stopped: ${e.javaClass.simpleName}")
+    })
+    val notifier by lazy { Notifier(this) }
+
+    /** The chat for the two of you. */
+    val main by lazy { Space(this, "main") }
+
+    /** The chat with the test partner, or null while it is switched off. */
+    val test = MutableStateFlow<Space?>(null)
+
+    private val prefs by lazy { getSharedPreferences("app", MODE_PRIVATE) }
+
+    override fun onCreate() {
+        super.onCreate()
+        System.loadLibrary("sqlcipher")
+        notifier.createChannel()
+        if (prefs.getBoolean("test", false)) test.value = Space(this, "test")
+        SyncWorker.schedule(this)
+        Push.start(this)
+        // What a notification may show depends on whether the phone is locked.
+        registerReceiver(object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                scope.launch { notifier.refresh() }
+            }
+        }, IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }, RECEIVER_NOT_EXPORTED)
+    }
+
+    fun spaces(): List<Space> = listOfNotNull(main, test.value)
+
+    @Synchronized
+    fun startTest() {
+        if (test.value != null) return
+        val space = Space(this, "test")
+        space.setUpTest()
+        prefs.edit().putBoolean("test", true).apply()
+        test.value = space
+        space.startLive() // it is always started from an open screen
+    }
+
+    /** Switches the test chat off and deletes everything in it. */
+    @Synchronized
+    fun removeTest() {
+        val space = test.value ?: return
+        prefs.edit().putBoolean("test", false).apply()
+        test.value = null
+        space.destroy()
+    }
+
+    fun folder(name: String) = File(filesDir, "chats/$name").apply { mkdirs() }
+
+    companion object {
+        fun of(context: Context) = context.applicationContext as App
+    }
+}

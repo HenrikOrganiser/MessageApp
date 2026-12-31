@@ -1,0 +1,118 @@
+package testpartner
+
+import (
+	"encoding/json"
+	"testing"
+	"time"
+
+	"messageapp/client"
+	"messageapp/core"
+)
+
+func TestWholeConversation(t *testing.T) {
+	dir := t.TempDir()
+	p, err := Start(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Pace = 10
+	defer func() { p.Stop() }()
+
+	// The phone's side of the setup.
+	text, err := p.SetupCode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := core.DecodeSetup(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s core.Setup
+	json.Unmarshal([]byte(raw), &s)
+	id, _ := core.NewIdentity()
+	card, _ := core.MakeCard(id, core.NewID(), "Me")
+	me := &client.Client{URL: s.URL, Identity: id, Chat: s.Chat, Recovery: s.Recovery}
+	json.Unmarshal([]byte(card), &me.Card)
+	me.Cards = append(s.Cards, me.Card)
+	if err := me.Join(s.Code); err != nil {
+		t.Fatal(err)
+	}
+	mine, _ := json.Marshal(core.Setup{Cards: []core.Card{me.Card}})
+	code, _ := core.EncodeSetup(string(mine))
+	if err := p.Accept(code); err != nil {
+		t.Fatal(err)
+	}
+
+	var cursor uint64
+	var seen []string
+	next := func(want string) *core.Message {
+		t.Helper()
+		for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); {
+			ev, n, err := me.Events(cursor, 5)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, e := range ev {
+				if e.Device == me.Card.Device {
+					cursor = e.Cursor
+					continue
+				}
+				m, err := me.Open(e)
+				if err != nil {
+					t.Fatal(err)
+				}
+				cursor = e.Cursor
+				seen = append(seen, m.Type+m.State)
+				if m.Type+m.State == want {
+					return m
+				}
+			}
+			if len(ev) == 0 {
+				cursor = n
+			}
+		}
+		t.Fatalf("no %s, only %v", want, seen)
+		return nil
+	}
+
+	first := core.Message{ID: core.NewID(), Type: "text", Seq: 1, At: 1, Text: "Hello"}
+	if err := me.Send(first, client.Outgoing{}); err != nil {
+		t.Fatal(err)
+	}
+	if m := next("receiptdelivered"); m.IDs[0] != first.ID {
+		t.Fatal(m)
+	}
+	next("receiptread")
+	next("text")
+
+	// The Pi is off: nothing gets through. Then it comes back.
+	p.SetOff(true)
+	m2 := core.Message{ID: core.NewID(), Type: "text", Seq: 2, At: 2, Text: "send a photo"}
+	if err := me.Send(m2, client.Outgoing{}); err == nil {
+		t.Fatal("sent although the Pi is off")
+	}
+	if err := p.SetOff(false); err != nil {
+		t.Fatal(err)
+	}
+	if err := me.Send(m2, client.Outgoing{}); err != nil {
+		t.Fatal(err)
+	}
+	ph := next("photo").Photo
+	if d, err := me.Download(ph.Full); err != nil || len(d) < 10_000 {
+		t.Fatal(len(d), err)
+	}
+
+	// The app is closed and opened again.
+	p.Stop()
+	if p, err = Start(dir); err != nil {
+		t.Fatal(err)
+	}
+	p.Pace = 10
+	me.URL = p.URL()
+	if err := p.SayHello("text"); err != nil {
+		t.Fatal(err)
+	}
+	if m := next("text"); m.Seq < 4 {
+		t.Fatalf("running number started again: %d", m.Seq)
+	}
+}

@@ -1,0 +1,14 @@
+/build/
+/data/
+*.apk
+*.aar
+*.jks
+*.keystore
+*.exe
+local.properties
+.gradle/
+android/**/build/
+android/.kotlin/
+android/app/libs/
+service-account*.json
+google-services.json

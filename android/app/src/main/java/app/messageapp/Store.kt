@@ -1,0 +1,157 @@
+package app.messageapp
+
+import android.content.ContentValues
+import android.database.Cursor
+import net.zetetic.database.sqlcipher.SQLiteDatabase
+import org.json.JSONObject
+import java.io.File
+
+enum class Status { Preparing, Waiting, Sent, Delivered, Read, Failed }
+
+data class Photo(
+    val fullId: String, val fullSha: String, val fullSize: Long,
+    val thumbId: String, val thumbSha: String,
+    val width: Int, val height: Int, val original: Boolean, val mime: String,
+)
+
+data class Message(
+    val id: String, val mine: Boolean, val device: String, val seq: Long, val type: String,
+    val text: String, val at: Long, val status: Status, val photo: Photo?, val saved: Boolean, val unread: Boolean,
+)
+
+class Outgoing(val n: Long, val id: String, val quiet: Boolean, val blobs: List<String>, val deletes: List<String>, val saved: List<String>, val data: ByteArray)
+
+/** Everything one chat remembers on this phone, in an encrypted database. */
+class Store(dir: File) {
+    private val db: SQLiteDatabase
+
+    init {
+        val key = Vault.databaseKey(File(dir, "key")).joinToString("") { "%02x".format(it) }
+        db = SQLiteDatabase.openOrCreateDatabase(File(dir, "chat.db"), "x'$key'".toByteArray(), null, null, null)
+        db.enableWriteAheadLogging()
+        db.execSQL("PRAGMA synchronous=FULL")
+        if (db.version == 0) tx {
+            db.execSQL("CREATE TABLE kv(k TEXT PRIMARY KEY, v TEXT NOT NULL)")
+            db.execSQL(
+                "CREATE TABLE message(id TEXT PRIMARY KEY, mine INTEGER NOT NULL, device TEXT NOT NULL, seq INTEGER NOT NULL, " +
+                    "type TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL, status TEXT NOT NULL, photo TEXT, " +
+                    "saved INTEGER NOT NULL DEFAULT 0, unread INTEGER NOT NULL DEFAULT 0, gone INTEGER NOT NULL DEFAULT 0)"
+            )
+            db.execSQL("CREATE INDEX message_at ON message(at)")
+            db.execSQL(
+                "CREATE TABLE outbox(n INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL, quiet INTEGER NOT NULL, " +
+                    "blobs TEXT NOT NULL, deletes TEXT NOT NULL, saved TEXT NOT NULL, data BLOB NOT NULL)"
+            )
+            // The last running number seen from each device, and the numbers that never came.
+            db.execSQL("CREATE TABLE seen(device TEXT PRIMARY KEY, seq INTEGER NOT NULL)")
+            db.execSQL("CREATE TABLE missing(device TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY(device, seq))")
+            db.version = 1
+        }
+    }
+
+    fun close() = db.close()
+
+    fun <T> tx(work: () -> T): T {
+        db.beginTransaction()
+        try {
+            val out = work()
+            db.setTransactionSuccessful()
+            return out
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    private fun <T> query(sql: String, vararg args: Any, row: (Cursor) -> T): List<T> =
+        db.rawQuery(sql, args.map { it.toString() }.toTypedArray()).use { c ->
+            buildList { while (c.moveToNext()) add(row(c)) }
+        }
+
+    operator fun get(key: String): String? = query("SELECT v FROM kv WHERE k=?", key) { it.getString(0) }.firstOrNull()
+
+    operator fun set(key: String, value: String?) {
+        if (value == null) db.execSQL("DELETE FROM kv WHERE k=?", arrayOf<Any>(key))
+        else db.execSQL("INSERT OR REPLACE INTO kv(k,v) VALUES(?,?)", arrayOf<Any>(key, value))
+    }
+
+    fun nextSeq(): Long {
+        val n = (get("seq")?.toLong() ?: 0) + 1
+        set("seq", n.toString())
+        return n
+    }
+
+    fun insert(m: Message, photoJson: String?) {
+        db.insertWithOnConflict("message", null, ContentValues().apply {
+            put("id", m.id); put("mine", m.mine); put("device", m.device); put("seq", m.seq); put("type", m.type)
+            put("text", m.text); put("at", m.at); put("status", m.status.name); put("photo", photoJson); put("unread", m.unread)
+        }, SQLiteDatabase.CONFLICT_IGNORE)
+    }
+
+    private fun message(c: Cursor) = Message(
+        c.getString(0), c.getInt(1) == 1, c.getString(2), c.getLong(3), c.getString(4), c.getString(5), c.getLong(6),
+        Status.valueOf(c.getString(7)), c.getString(8)?.let(::photoFrom), c.getInt(9) == 1, c.getInt(10) == 1,
+    )
+
+    private val columns = "id,mine,device,seq,type,text,at,status,photo,saved,unread"
+
+    fun messages(limit: Int): List<Message> =
+        query("SELECT $columns FROM message WHERE gone=0 ORDER BY at DESC, rowid DESC LIMIT ?", limit, row = ::message)
+
+    fun message(id: String): Message? = query("SELECT $columns FROM message WHERE id=? AND gone=0", id, row = ::message).firstOrNull()
+
+    fun known(id: String) = query("SELECT 1 FROM message WHERE id=?", id) { 1 }.isNotEmpty()
+
+    fun unread(): List<Message> = query("SELECT $columns FROM message WHERE unread=1 AND gone=0 ORDER BY at", row = ::message)
+
+    fun markRead(ids: List<String>) = ids.forEach { db.execSQL("UPDATE message SET unread=0 WHERE id=?", arrayOf<Any>(it)) }
+
+    fun markSaved(id: String) = db.execSQL("UPDATE message SET saved=1 WHERE id=?", arrayOf<Any>(id))
+
+    /** Moves my own message forward, never back from Read to Delivered. */
+    fun advance(id: String, to: Status) {
+        val now = query("SELECT status FROM message WHERE id=? AND mine=1", id) { Status.valueOf(it.getString(0)) }.firstOrNull() ?: return
+        if (to > now) db.execSQL("UPDATE message SET status=? WHERE id=?", arrayOf<Any>(to.name, id))
+    }
+
+    fun erase(id: String) = db.execSQL("UPDATE message SET gone=1, text='', photo=NULL, unread=0 WHERE id=?", arrayOf<Any>(id))
+
+    fun queue(id: String, quiet: Boolean, blobs: List<String>, deletes: List<String>, saved: List<String>, data: ByteArray) {
+        db.insertOrThrow("outbox", null, ContentValues().apply {
+            put("id", id); put("quiet", quiet); put("blobs", blobs.joinToString(",")); put("deletes", deletes.joinToString(","))
+            put("saved", saved.joinToString(",")); put("data", data)
+        })
+    }
+
+    fun nextOutgoing(): Outgoing? = query("SELECT n,id,quiet,blobs,deletes,saved,data FROM outbox ORDER BY n LIMIT 1") {
+        fun list(i: Int) = it.getString(i).split(",").filter(String::isNotEmpty)
+        Outgoing(it.getLong(0), it.getString(1), it.getInt(2) == 1, list(3), list(4), list(5), it.getBlob(6))
+    }.firstOrNull()
+
+    fun waiting(): Int = query("SELECT COUNT(*) FROM outbox WHERE quiet=0") { it.getInt(0) }.first()
+
+    fun hasOutgoing(): Boolean = query("SELECT 1 FROM outbox LIMIT 1") { 1 }.isNotEmpty()
+
+    fun sent(n: Long) = db.execSQL("DELETE FROM outbox WHERE n=?", arrayOf<Any>(n))
+
+    /** Notes a running number from another device, and which ones were skipped. */
+    fun arrived(device: String, seq: Long) {
+        val last = query("SELECT seq FROM seen WHERE device=?", device) { it.getLong(0) }.firstOrNull() ?: 0
+        db.execSQL("DELETE FROM missing WHERE device=? AND seq=?", arrayOf<Any>(device, seq))
+        for (s in maxOf(last + 1, seq - 1000) until seq) db.execSQL("INSERT OR IGNORE INTO missing(device,seq) VALUES(?,?)", arrayOf<Any>(device, s))
+        if (seq > last) db.execSQL("INSERT OR REPLACE INTO seen(device,seq) VALUES(?,?)", arrayOf<Any>(device, seq))
+    }
+
+    fun explained(device: String, seq: Long) = db.execSQL("DELETE FROM missing WHERE device=? AND seq=?", arrayOf<Any>(device, seq))
+
+    fun missing(): Int = query("SELECT COUNT(*) FROM missing") { it.getInt(0) }.first()
+}
+
+fun photoFrom(json: String): Photo {
+    val p = JSONObject(json)
+    val full = p.getJSONObject("full")
+    val thumb = p.getJSONObject("thumb")
+    return Photo(
+        full.getString("id"), full.getString("sha256"), full.getLong("size"), thumb.getString("id"), thumb.getString("sha256"),
+        p.getInt("w"), p.getInt("h"), p.optBoolean("original"), p.getString("mime"),
+    )
+}

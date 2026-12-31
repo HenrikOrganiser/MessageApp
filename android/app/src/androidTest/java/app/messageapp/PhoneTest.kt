@@ -1,0 +1,148 @@
+package app.messageapp
+
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.net.Uri
+import android.provider.MediaStore
+import androidx.test.platform.app.InstrumentationRegistry
+import app.messageapp.go.core.Core
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import java.io.ByteArrayOutputStream
+import java.io.File
+import kotlin.random.Random
+
+/** Runs on a phone or emulator, with the app's real storage and encryption. */
+class PhoneTest {
+    private val app = App.of(InstrumentationRegistry.getInstrumentation().targetContext)
+    private val opened = mutableListOf<Space>()
+
+    private fun space(name: String): Space {
+        app.folder(name).deleteRecursively()
+        return Space(app, name).also { opened += it }
+    }
+
+    @After fun cleanUp() = opened.forEach { it.destroy() }
+
+    private fun waitFor(what: String, seconds: Int = 60, ok: () -> Boolean) {
+        val end = System.currentTimeMillis() + seconds * 1000
+        while (!ok()) {
+            assertTrue("timed out: $what", System.currentTimeMillis() < end)
+            Thread.sleep(100)
+        }
+    }
+
+    private fun Space.mine() = messages(50).filter { it.mine }
+    private fun Space.theirs() = messages(50).filter { !it.mine }
+
+    private fun picture(w: Int, h: Int): Uri {
+        val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val r = Random(1)
+        repeat(200) { b.setPixel(r.nextInt(w), r.nextInt(h), Color.RED) }
+        val f = File(app.cacheDir, "made-up.jpg")
+        f.outputStream().use { b.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+        android.media.ExifInterface(f.path).apply {
+            setAttribute("GPSLatitude", "10/1,20/1,30/1"); setAttribute("GPSLatitudeRef", "N")
+            setAttribute("GPSLongitude", "10/1,20/1,30/1"); setAttribute("GPSLongitudeRef", "E")
+            setAttribute("Orientation", "6")
+            saveAttributes()
+        }
+        return Uri.fromFile(f)
+    }
+
+    @Test fun testPartnerWithPiOff() {
+        val s = space("test")
+        s.setUpTest()
+        s.startLive()
+        s.sendText("Hello")
+        waitFor("read") { s.mine().single().status == Status.Read }
+        waitFor("answer") { s.theirs().isNotEmpty() }
+        assertEquals("Test partner", s.otherName)
+
+        s.piOff = true
+        s.sendText("Waiting for you")
+        waitFor("offline shown") { s.link.value == Link.Down }
+        assertEquals(Status.Waiting, s.mine().first().status)
+        assertEquals(1, s.waiting())
+        s.piOff = false
+        waitFor("sent later") { s.mine().first().status == Status.Read }
+        assertEquals(0, s.missing())
+    }
+
+    /** Two phones with a real server; see the README for how to start it. */
+    @Test fun twoPhones() {
+        val code = InstrumentationRegistry.getArguments().getString("code")
+        assumeTrue("no server", code != null)
+        val a = space("a")
+        val b = space("b")
+        a.begin(code!!, "Ada")
+        val key = Core.newRecoveryKey()
+        a.confirmRecovery(key)
+        val invite = a.invite()
+        b.begin(invite, "Ben")
+        a.addOther(b.cardCode())
+        b.finish()
+        assertEquals("Ben", a.otherName)
+        assertEquals("Ada", b.otherName)
+        assertTrue(runCatching { space("c").begin(invite, "Eve") }.isFailure)
+        a.startLive()
+        b.startLive()
+
+        a.sendText("Hej å 👋")
+        waitFor("arrived") { b.theirs().any { it.text == "Hej å 👋" } }
+        waitFor("delivered") { a.mine().single().status == Status.Delivered }
+        b.read(b.unread().map { it.id })
+        waitFor("read") { a.mine().single().status == Status.Read }
+
+        // Reduced: smaller, turned the right way up, and without the place.
+        val uri = picture(3000, 2000)
+        val small = Photos.prepare(app, uri, false)
+        assertEquals(1707 to 2560, small.width to small.height)
+        assertFalse(String(small.full, Charsets.ISO_8859_1).contains("Exif"))
+        b.sendPhoto(small, false)
+        waitFor("photo") { a.theirs().any { it.photo != null } }
+        val got = a.theirs().first { it.photo != null }
+        assertArrayEquals(small.full, a.photoBytes(got.photo!!, false))
+        assertTrue(a.photoBytes(got.photo, true).size < small.full.size)
+
+        // Original: exactly the same file.
+        val file = File(uri.path!!).readBytes()
+        val big = Photos.prepare(app, uri, true)
+        assertArrayEquals(file, big.full)
+        b.sendPhoto(big, true)
+        waitFor("original") { a.theirs().any { it.photo?.original == true } }
+
+        // One tap to the gallery, as an ordinary photo.
+        a.saveToGallery(got)
+        assertTrue(a.theirs().first { it.id == got.id }.saved)
+        app.contentResolver.query(
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            arrayOf(MediaStore.Images.Media.RELATIVE_PATH, MediaStore.Images.Media._ID, MediaStore.Images.Media.IS_PENDING), null, null, "_id DESC",
+        )!!.use {
+            assertTrue(it.moveToFirst())
+            assertEquals("DCIM/Camera/", it.getString(0))
+            assertEquals(0, it.getInt(2))
+            val saved = Uri.withAppendedPath(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, it.getString(1))
+            assertArrayEquals(small.full, app.contentResolver.openInputStream(saved)!!.readBytes())
+            app.contentResolver.delete(saved, null, null)
+        }
+
+        // Deleting takes it from both phones, and leaves no "missing message".
+        b.delete(b.mine().first { it.id == got.id })
+        waitFor("deleted") { a.theirs().none { it.id == got.id } }
+        assertEquals(0, a.missing())
+        waitFor("queue empty") { a.waiting() + b.waiting() == 0 }
+
+        // Nothing readable is left in the app's files.
+        val words = listOf("Hej å", "AGE-SECRET", "\"Ada\"", key)
+        app.folder("a").walk().filter(File::isFile).forEach { f ->
+            val raw = String(f.readBytes(), Charsets.UTF_8)
+            words.forEach { assertFalse("${f.name} contains $it", raw.contains(it)) }
+        }
+    }
+}
