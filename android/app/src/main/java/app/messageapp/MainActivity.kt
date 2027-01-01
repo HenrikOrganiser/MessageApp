@@ -162,7 +162,7 @@ class MainActivity : ComponentActivity() {
         app.spaces().forEach { it.recorder.finish() } // Android gives no sound to an app that isn't on the screen
         if (!locked) leftAt = SystemClock.elapsedRealtime()
         app.spaces().forEach { it.stopLive() }
-        if (app.spaces().any { it.waiting() > 0 }) SyncWorker.now(this)
+        if (app.spaces().any { it.waiting() > 0 || !it.piKnows() }) SyncWorker.now(this)
     }
 
     private fun unlock() {
@@ -226,7 +226,7 @@ private fun Home(app: App, wanted: String?, camera: (Space) -> Unit, opened: () 
 
     val incoming by app.incoming.collectAsState()
     incoming?.let { shared ->
-        val ready = listOfNotNull(app.main.takeIf { mainPhase == Phase.Ready }, test)
+        val ready = listOfNotNull(app.main.takeIf { mainPhase == Phase.Ready }, test).filter { !it.shutOut.value }
         val context = LocalContext.current
         fun give(to: Space) {
             app.incoming.value = null

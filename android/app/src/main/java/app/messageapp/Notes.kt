@@ -21,6 +21,12 @@ class Release(val version: String, val date: LocalDate, notes: List<String>) {
  */
 object ChangeNotes {
     val all = listOf(
+        release("0.12", "2027-01-01",
+            "Shut out the other person's phone if it is lost or stolen: Settings, under Your chat. The app asks for your fingerprint or PIN first. It can't be undone, and a new phone can't be connected until a later version.",
+            "{The phone that is shut out can't send or fetch anything more, and new messages are not encrypted for it. The Pi keeps a note of when it was shut out. What is already on that phone stays there.}",
+            "Try it with the test partner at the bottom of Settings. Switch the test partner off and on to start again.",
+            "The top of the chat is lower, so more of the messages fit.",
+        ),
         release("0.11", "2027-01-01",
             "A new look: rounder shapes, a coloured top on every page, clearer letters and new icons. The colours are the same, with white cards in light mode.",
             "A new version shows as a card in the settings and above the chat. Choose Later to hide it there. You see how the download is going, and can use the browser if it doesn't work.",
@@ -136,6 +142,7 @@ object DataNotes {
         DataPlace("On the Pi",
             "{Changed in 0.9} Messages, {which message a reply is about,} photos, voice messages, files, reactions and receipts, all encrypted before they leave the phone.",
             "{Changed in 0.3} The Pi can't read them. It can see which phone sent something, when, and how big it is, {which messages have been deleted, and which photos have been saved.}",
+            "{New in 0.12} Which phones belong to the chat, and when one was shut out. A phone that is shut out can't fetch anything more, but keeps what it already has.",
             "There is no backup in OneDrive yet.",
         ),
         DataPlace("On this phone",

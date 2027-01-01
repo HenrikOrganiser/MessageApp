@@ -278,11 +278,25 @@ func TestStrangersAreRefused(t *testing.T) {
 		t.Fatal("stranger could read")
 	}
 
-	// Removed: shut out at once.
+	// Removed: shut out at once, also in the middle of a waiting call, and so is
+	// anyone it has invited.
+	left, _ := w.srv.NewCode()
+	_, last, _ := x.Events(0, 0)
+	waiting := make(chan error)
+	go func() { _, _, err := x.Events(last, 20); waiting <- err }()
+	time.Sleep(200 * time.Millisecond)
 	must(t, w.a.Do("DELETE", "/v1/devices/"+x.Card.Device, nil, nil))
 	_, _, err = x.Events(0, 0)
 	want(t, err, 401, "unknown_device")
 	want(t, x.Join(code), 403, "code")
+	select {
+	case err := <-waiting:
+		want(t, err, 401, "unknown_device")
+	case <-time.After(5 * time.Second):
+		t.Fatal("the removed phone is still listening")
+	}
+	want(t, newClient(t, "Mallory", w.http.URL, w.a.Chat, w.a.Recovery).Join(left), 403, "code")
+	w.text(w.a, 2, "still works")
 }
 
 func TestStolenIdentityFieldsAreRefused(t *testing.T) {

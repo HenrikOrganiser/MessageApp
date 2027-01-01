@@ -53,7 +53,7 @@ object Share {
     /** Offers the chats that are set up as people in the share menu. Android decides where they show. */
     fun publish(app: App) {
         val manager = app.getSystemService(ShortcutManager::class.java)
-        val chats = app.spaces().filter { it.phase.value == Phase.Ready }.associate { it.name to it.otherName.ifBlank { "Chat" } }
+        val chats = app.spaces().filter { it.phase.value == Phase.Ready && !it.shutOut.value }.associate { it.name to it.otherName.ifBlank { "Chat" } }
         if (manager.dynamicShortcuts.associate { it.id to it.shortLabel.toString() } == chats) return
         manager.dynamicShortcuts.map { it.id }.filter { it !in chats }.let { if (it.isNotEmpty()) manager.removeLongLivedShortcuts(it) }
         manager.dynamicShortcuts = chats.map { (id, name) ->

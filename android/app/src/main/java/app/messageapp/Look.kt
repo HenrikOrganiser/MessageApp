@@ -34,6 +34,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 /** The parts every page is built from. */
 
@@ -46,7 +47,7 @@ fun Header(content: @Composable ColumnScope.() -> Unit) = Surface(
     shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp),
     color = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
 ) {
-    Column(Modifier.fillMaxWidth().statusBarsPadding().padding(start = edge, end = edge, top = 6.dp, bottom = 10.dp), Arrangement.spacedBy(8.dp), content = content)
+    Column(Modifier.fillMaxWidth().statusBarsPadding().padding(start = edge, end = edge, top = 2.dp, bottom = 6.dp), Arrangement.spacedBy(4.dp), content = content)
 }
 
 /** A page's title, with the buttons beside it. */
@@ -55,15 +56,15 @@ fun TopBar(
     title: String, subtitle: String?, onBack: (() -> Unit)? = null, onSettings: (() -> Unit)? = null, onTitle: (() -> Unit)? = null,
     below: @Composable () -> Unit = {},
 ) = Header {
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 46.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
         if (onBack != null) RoundButton(R.drawable.ic_back, "Back", onBack)
         Column(
             Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
                 .then(if (onTitle == null) Modifier else Modifier.clickable(onClickLabel = "Photos and search", role = Role.Button, onClick = onTitle))
                 .padding(horizontal = 4.dp),
         ) {
-            Text(title, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodyMedium)
+            Text(title, style = if (subtitle == null) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleLarge.copy(lineHeight = 24.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall.copy(lineHeight = 17.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (onSettings != null) RoundButton(R.drawable.ic_settings, "Settings", onSettings)
     }
@@ -84,7 +85,7 @@ fun Segments(options: List<String>, chosen: Int, choose: (Int) -> Unit) = Row(
     options.forEachIndexed { i, option ->
         val on = i == chosen
         Box(
-            Modifier.weight(1f).heightIn(min = 42.dp).clip(RoundedCornerShape(21.dp))
+            Modifier.weight(1f).heightIn(min = 34.dp).clip(RoundedCornerShape(21.dp))
                 .background(if (on) MaterialTheme.colorScheme.primary else Color.Transparent)
                 .selectable(on, role = Role.Tab) { choose(i) }.padding(horizontal = 8.dp),
             Alignment.Center,

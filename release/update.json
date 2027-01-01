@@ -1,7 +1,7 @@
 {
-  "versionCode": 11,
-  "versionName": "0.11",
-  "notes": "\u2022 A new look: rounder shapes, a coloured top on every page, clearer letters and new icons. The colours are the same, with white cards in light mode.\n\u2022 A new version shows as a card in the settings and above the chat. Choose Later to hide it there. You see how the download is going, and can use the browser if it doesn't work.\n\u2022 Photos and PDFs have arrows, and Save and Share are at the bottom. The search box is at the top of its page.\n\u2022 Hidden text shows as a bar instead of dots.\n\u2022 The app asks before Android does if it may show notifications, and the settings tell you when they are off.\n\u2022 Your answers Later and Not now are saved on this phone.",
-  "file": "MessageApp-0.11.apk",
-  "sha256": "1fbb5364bf8b7bcc35d4b3fbac3bb376530deeb53fdf9ab3052af5e78a5d6a38"
+  "versionCode": 12,
+  "versionName": "0.12",
+  "notes": "\u2022 Shut out the other person's phone if it is lost or stolen: Settings, under Your chat. The app asks for your fingerprint or PIN first. It can't be undone, and a new phone can't be connected until a later version.\n\u2022 The phone that is shut out can't send or fetch anything more, and new messages are not encrypted for it. The Pi keeps a note of when it was shut out. What is already on that phone stays there.\n\u2022 Try it with the test partner at the bottom of Settings. Switch the test partner off and on to start again.\n\u2022 The top of the chat is lower, so more of the messages fit.",
+  "file": "MessageApp-0.12.apk",
+  "sha256": "e30bf7f53cab813c036d2dcca20203c2530c3f6fd0e39be6ddd0216beeb14897"
 }

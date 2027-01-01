@@ -93,7 +93,19 @@ func (s *Server) NewCode() (string, error) {
 
 // RemoveDevice shuts a lost phone out. It is also available as a command on
 // the Pi, for when both phones are lost.
-func (s *Server) RemoveDevice(id string) error { return s.store.removeDevice(id, s.now()) }
+func (s *Server) RemoveDevice(id string) error {
+	err := s.store.removeDevice(id, s.now())
+	s.announce() // ends its waiting call at once
+	return err
+}
+
+// announce tells every waiting call that something has changed.
+func (s *Server) announce() {
+	s.mu.Lock()
+	close(s.changed)
+	s.changed = make(chan struct{})
+	s.mu.Unlock()
+}
 
 func hashCode(c string) string {
 	h := sha256.Sum256([]byte(c))
@@ -384,10 +396,7 @@ func (s *Server) postEvent(w http.ResponseWriter, r *http.Request, d *device, bo
 	if !isNew {
 		return
 	}
-	s.mu.Lock()
-	close(s.changed)
-	s.changed = make(chan struct{})
-	s.mu.Unlock()
+	s.announce()
 	if !in.Quiet {
 		go s.wake(d)
 	}
@@ -444,6 +453,14 @@ func (s *Server) getEvents(w http.ResponseWriter, r *http.Request, d *device, _ 
 		events, next, more, err := s.store.events(after, 100, 4<<20)
 		if err != nil {
 			s.internal(w, err)
+			return
+		}
+		// The device may have been removed while it was waiting.
+		if now, err := s.store.device(d.ID); err != nil {
+			s.internal(w, err)
+			return
+		} else if now == nil || now.RemovedAt != 0 {
+			fail(w, 401, "unknown_device")
 			return
 		}
 		if len(events) > 0 || wait == 0 {

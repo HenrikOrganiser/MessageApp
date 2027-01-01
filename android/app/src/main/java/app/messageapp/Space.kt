@@ -82,7 +82,11 @@ class Space(private val app: App, val name: String) {
     private var live: Job? = null
 
     private val identity get() = store["identity"]!!
+    /** Every phone in the chat, also one that has been shut out, so that what it sent before can still be checked. */
     private val cards get() = store["cards"]!!
+
+    /** The phones that new messages are encrypted for. */
+    private val readers get() = JSONArray(JSONArray(cards).objects().filter { !it.has(OUT) }).toString()
     private val chat get() = store["chat"]!!
     private val recovery get() = store["recovery"]!!
     private val myCard get() = JSONObject(store["card"]!!)
@@ -123,7 +127,7 @@ class Space(private val app: App, val name: String) {
         if (!lock.possible) return "Give this phone a screen lock first. Hidden text is opened with it."
         runCatching { prepareHidden() }
         if (!myCard.has("h")) return "Hidden text doesn’t work on this phone."
-        return if (JSONArray(cards).objects().all { it.has("h") }) null else "$otherName’s phone can’t open hidden text yet. It needs this version of the app, and a screen lock."
+        return if (JSONArray(readers).objects().all { it.has("h") }) null else "$otherName’s phone can’t open hidden text yet. It needs this version of the app, and a screen lock."
     }
 
     /** Asks for the fingerprint or PIN and returns the hidden parts, or null if the person changed their mind. */
@@ -250,6 +254,40 @@ class Space(private val app: App, val name: String) {
         finish()
     }
 
+    // --- A lost phone ---
+
+    private fun allOut() = store["cards"]?.let(::JSONArray)?.objects().orEmpty().filter { it.getString("d") != device }.let { o -> o.isNotEmpty() && o.all { it.has(OUT) } }
+
+    /** True when the other person's phone has been shut out. */
+    val shutOut = MutableStateFlow(allOut())
+
+    /** False until the Pi has been told. */
+    fun piKnows() = store["shutOut"] == null
+
+    /**
+     * Shuts the other person's phone out for good. From here on nothing more is
+     * encrypted for it, and the Pi is told as soon as it can be reached.
+     */
+    fun shutOutOther() {
+        store.tx {
+            val all = JSONArray(cards).objects()
+            val lost = all.filter { it.getString("p") != myCard.getString("p") && !it.has(OUT) }
+            if (lost.isEmpty()) return@tx
+            lost.forEach { it.put(OUT, System.currentTimeMillis()) }
+            store["cards"] = JSONArray(all).toString()
+            store["shutOut"] = lost.joinToString(",") { it.getString("d") }
+        }
+        shutOut.value = allOut()
+        queued()
+    }
+
+    private fun tellPi(api: Api) {
+        val lost = store["shutOut"] ?: return
+        lost.split(",").forEach { api.json("DELETE", "/v1/devices/$it") }
+        store["shutOut"] = null
+        changed()
+    }
+
     // --- The test partner ---
 
     var piOff: Boolean
@@ -278,7 +316,7 @@ class Space(private val app: App, val name: String) {
     ): Long = store.tx {
         val seq = store.nextSeq()
         val m = JSONObject().put("chat", chat).put("id", id).put("type", type).put("device", device).put("seq", seq).put("at", at).apply(fill)
-        store.queue(id, quiet, blobs, deletes, saved, Core.sealMessage(identity, cards, recovery, m.toString()))
+        store.queue(id, quiet, blobs, deletes, saved, Core.sealMessage(identity, readers, recovery, m.toString()))
         seq
     }
 
@@ -290,7 +328,7 @@ class Space(private val app: App, val name: String) {
 
     fun sendText(written: String, spans: List<Span> = emptyList(), reply: String? = null) {
         val (text, parts) = Hidden.split(written, spans)
-        val hidden = if (parts.isEmpty()) null else Core.sealHidden(cards, recovery, JSONArray(parts).toString())
+        val hidden = if (parts.isEmpty()) null else Core.sealHidden(readers, recovery, JSONArray(parts).toString())
         val id = Core.newID()
         val at = System.currentTimeMillis()
         store.tx {
@@ -322,7 +360,7 @@ class Space(private val app: App, val name: String) {
     /** Encrypts a file and keeps it on the phone, ready to be uploaded. */
     private fun seal(plain: ByteArray): JSONObject {
         val id = Core.newID()
-        val sealed = Core.sealFile(cards, recovery, plain)
+        val sealed = Core.sealFile(readers, recovery, plain)
         FileOutputStream(File(files, id)).use { it.write(sealed); it.fd.sync() }
         store["sha:$id"] = Core.shA256(sealed)
         return JSONObject().put("id", id).put("size", plain.size).put("sha256", Core.shA256(plain))
@@ -546,7 +584,7 @@ class Space(private val app: App, val name: String) {
     private suspend fun CoroutineScope.flushLoop() {
         var pause = 2_000L
         while (isActive) {
-            if (phase.value == Phase.Ready && store.hasOutgoing()) {
+            if (phase.value == Phase.Ready && (store.hasOutgoing() || !piKnows())) {
                 try {
                     flushing.withLock { flush() }
                     pause = 2_000
@@ -589,6 +627,7 @@ class Space(private val app: App, val name: String) {
 
     private fun flush() {
         val api = api ?: return
+        tellPi(api) // before anything else
         while (true) {
             val o = store.nextOutgoing() ?: return
             try {
@@ -735,6 +774,7 @@ class Space(private val app: App, val name: String) {
 
     companion object {
         const val MOST_FOUND = 200
+        private const val OUT = "out" // on the card of a phone that has been shut out
         private const val LIKE = "👍"
         private const val AUTO_FETCH = 6_000_000L
     }

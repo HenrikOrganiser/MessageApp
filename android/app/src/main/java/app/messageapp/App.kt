@@ -64,7 +64,7 @@ class App : Application() {
         Push.start(this)
         @OptIn(ExperimentalCoroutinesApi::class)
         scope.launch(Dispatchers.IO) {
-            combine(main.phase, test.flatMapLatest { it?.phase ?: flowOf(null) }) { _, _ -> }.collect {
+            combine<Any?, Unit>(main.phase, main.shutOut, test.flatMapLatest { it?.phase ?: flowOf(null) }, test.flatMapLatest { it?.shutOut ?: flowOf(false) }) { }.collect {
                 runCatching { Share.publish(this@App) }.onFailure { Log.w("share", "not offered: ${it.javaClass.simpleName}") }
             }
         }

@@ -152,8 +152,28 @@ func (s *store) changeDevice(id string, f func(*device)) error {
 	})
 }
 
+// removeDevice also cancels every setup code that hasn't been used. Whoever
+// has the phone could have made one.
 func (s *store) removeDevice(id string, at time.Time) error {
-	return s.changeDevice(id, func(d *device) { d.RemovedAt = at.UnixMilli(); d.Push = "" })
+	return s.db.Update(func(tx *bolt.Tx) error {
+		b := tx.Bucket(bDevices)
+		var d device
+		if ok, err := get(b, id, &d); !ok || err != nil {
+			return err
+		}
+		if d.RemovedAt == 0 {
+			d.RemovedAt = at.UnixMilli()
+		}
+		d.Push = ""
+		if err := put(b, []byte(id), d); err != nil {
+			return err
+		}
+		if err := tx.DeleteBucket(bCodes); err != nil {
+			return err
+		}
+		_, err := tx.CreateBucket(bCodes)
+		return err
+	})
 }
 
 func (s *store) setPush(id, token string) error {

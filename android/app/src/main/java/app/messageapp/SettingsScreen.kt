@@ -100,6 +100,7 @@ fun SettingsScreen(app: App, onBack: () -> Unit) {
                 if (phase == Phase.Ready) {
                     Text("You are ${app.main.myName}, and you write with ${app.main.otherName}.")
                     Text(linkText(link, app.main.waiting()), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    LostPhone(app, app.main)
                 } else Text("Not set up yet.")
             }
             GroupLabel("Privacy")
@@ -141,6 +142,7 @@ fun SettingsScreen(app: App, onBack: () -> Unit) {
                     if (on) work { app.startTest() } else confirm = true
                 }
                 test?.let { space ->
+                    val out by space.shutOut.collectAsState()
                     var off by remember(space) { mutableStateOf(space.piOff) }
                     RowDivider()
                     SwitchRow("Pretend the Pi is off", "What you write waits on the phone until you switch this off.", off, !busy) { on ->
@@ -152,7 +154,12 @@ fun SettingsScreen(app: App, onBack: () -> Unit) {
                         OutlinedButton({
                             PartnerWorker.later(context, 15)
                             note = "The test partner writes in about 15 seconds."
-                        }, enabled = !off) { Text("Write to me in 15 seconds") }
+                        }, enabled = !off && !out) { Text("Write to me in 15 seconds") }
+                    }
+                    RowDivider()
+                    Column(Modifier.padding(horizontal = edge, vertical = 8.dp), Arrangement.spacedBy(4.dp)) {
+                        LostPhone(app, space)
+                        Text("To start again, switch the test partner off and on.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }

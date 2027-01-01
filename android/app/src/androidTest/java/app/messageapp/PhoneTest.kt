@@ -73,6 +73,21 @@ class PhoneTest {
         s.piOff = false
         waitFor("sent later") { s.mine().first().status == Status.Read }
         assertEquals(0, s.missing())
+
+        // A lost phone is shut out, even if the Pi can't be told until later.
+        waitFor("second answer") { s.theirs().size == 2 }
+        s.piOff = true
+        s.shutOutOther()
+        assertTrue(s.shutOut.value)
+        assertTrue(!s.piKnows())
+        s.piOff = false
+        waitFor("the Pi told") { s.piKnows() }
+        s.sendText("Nobody else can read this")
+        waitFor("sent") { s.mine().first().status == Status.Sent }
+        Thread.sleep(5_000)
+        assertEquals("the lost phone read it", Status.Sent, s.mine().first().status)
+        assertEquals(2, s.theirs().size)
+        assertEquals(Link.Up, s.link.value)
     }
 
     /** Two phones with a real server; see the README for how to start it. */
