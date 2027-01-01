@@ -37,6 +37,11 @@ import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 
@@ -66,14 +71,25 @@ fun MessageText(m: Message, parts: List<String>?, modifier: Modifier) {
         Toast.makeText(context, "No app on this phone can open this link.", Toast.LENGTH_LONG).show()
     }
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
-    val shown = tinted(text, spans, MaterialTheme.colorScheme.secondaryContainer)
+    val covered = parts == null && spans.isNotEmpty()
+    val bar = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+    val shown = if (covered) AnnotatedString(text, spans.map { AnnotatedString.Range(SpanStyle(color = Color.Transparent), it.start, it.end) })
+    else tinted(text, spans, MaterialTheme.colorScheme.secondaryContainer)
     Text(
         buildAnnotatedString {
             append(shown)
             for (l in links) addStyle(SpanStyle(textDecoration = TextDecoration.Underline), l.start, l.end)
         },
         // Only a short tap on a link is taken here. Everything else, such as press and hold, is for the message.
-        modifier.pointerInput(text, links) {
+        modifier.drawBehind {
+            val l = layout?.takeIf { covered && it.layoutInput.text.length == text.length } ?: return@drawBehind
+            // A plain bar on each line where something is hidden.
+            for (s in spans) (s.start until s.end).groupBy(l::getLineForOffset).forEach { (line, letters) ->
+                val boxes = letters.map(l::getBoundingBox)
+                val left = boxes.minOf { it.left }
+                drawRoundRect(bar, Offset(left, l.getLineTop(line) + 1.dp.toPx()), Size(boxes.maxOf { it.right } - left, l.getLineBottom(line) - l.getLineTop(line) - 2.dp.toPx()), CornerRadius(4.dp.toPx()))
+            }
+        }.pointerInput(text, links) {
             if (links.isNotEmpty()) awaitEachGesture {
                 val at = awaitFirstDown(requireUnconsumed = false).position
                 val l = layout ?: return@awaitEachGesture
@@ -89,6 +105,7 @@ fun MessageText(m: Message, parts: List<String>?, modifier: Modifier) {
             if (m.hidden != null && parts == null) contentDescription = m.text.replace(Hidden.MARK.toString(), "hidden text")
             if (links.isNotEmpty()) customActions = links.map { CustomAccessibilityAction("Open ${text.substring(it.start, it.end)}") { open(it); true } }
         },
+        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium), // like running text, not like a label
         onTextLayout = { layout = it },
     )
 }

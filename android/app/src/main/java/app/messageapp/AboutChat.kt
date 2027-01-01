@@ -20,7 +20,15 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.draw.clip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -83,26 +91,39 @@ fun AboutChat(space: Space, open: (List<Message>, Int) -> Unit, goTo: (Message) 
     }
     val grid = rememberLazyGridState()
     val list = rememberLazyListState()
-    Scaffold(topBar = { TopBar(space.otherName, null, onBack = back) }) { pad ->
+    val keyboard = LocalSoftwareKeyboardController.current
+    Scaffold(topBar = {
+        Header {
+            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+                RoundButton(R.drawable.ic_back, "Back", back)
+                OutlinedTextField(
+                    asked, { asked = it.take(200) }, Modifier.weight(1f), placeholder = { Text("Search the messages") },
+                    leadingIcon = { Icon(painterResource(R.drawable.ic_search), null) },
+                    trailingIcon = if (asked.isEmpty()) null else ({ IconButton({ asked = "" }) { Icon(painterResource(R.drawable.ic_close), "Clear") } }),
+                    singleLine = true, shape = CircleShape, colors = fieldColours(),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
+                )
+            }
+        }
+    }) { pad ->
         Column(Modifier.padding(pad).consumeWindowInsets(pad).fillMaxSize().imePadding()) {
-            OutlinedTextField(
-                asked, { asked = it.take(200) }, Modifier.fillMaxWidth().padding(12.dp), placeholder = { Text("Search the messages") },
-                leadingIcon = { Icon(painterResource(R.drawable.ic_search), null) },
-                trailingIcon = if (asked.isEmpty()) null else ({ IconButton({ asked = "" }) { Icon(painterResource(R.drawable.ic_close), "Clear the search") } }),
-                singleLine = true, shape = RoundedCornerShape(28.dp),
-            )
             val results = found
             if (words.isNotEmpty()) {
-                if (results != null && results.isEmpty()) Empty("Nothing found.")
-                else LazyColumn(state = list) {
-                    items(results.orEmpty(), { it.id }) { m -> Result(space, m, words) { goTo(m) } }
+                if (results != null && results.isEmpty()) Column(Modifier.padding(horizontal = edge)) {
+                    Text("Nothing found", Modifier.padding(horizontal = 4.dp, vertical = 14.dp))
+                    SearchHelp()
+                }
+                else LazyColumn(Modifier.padding(horizontal = edge), list, contentPadding = PaddingValues(vertical = 10.dp)) {
+                    val all = results.orEmpty()
+                    itemsIndexed(all, { _, m -> m.id }) { i, m -> Result(space, m, words, i == 0, i == all.lastIndex) { goTo(m) } }
                     if (results?.size == Space.MOST_FOUND) item { Empty("Only the newest ${Space.MOST_FOUND} are shown. Add a word to find older ones.") }
+                    if (results != null) item { SearchHelp() }
                 }
             } else photos?.let { all ->
                 if (all.isEmpty()) Empty("Photos you send and receive show here.")
-                else LazyVerticalGrid(GridCells.Adaptive(110.dp), state = grid, contentPadding = PaddingValues(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                else LazyVerticalGrid(GridCells.Adaptive(110.dp), state = grid, contentPadding = PaddingValues(edge), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     itemsIndexed(all, { _, m -> m.id }) { i, m ->
-                        Thumb(space, m.photo!!, Modifier.fillMaxWidth().aspectRatio(1f).background(MaterialTheme.colorScheme.surfaceContainer).clickable { open(all, i) })
+                        Thumb(space, m.photo!!, Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainer).clickable { open(all, i) })
                     }
                 }
             }
@@ -111,12 +132,18 @@ fun AboutChat(space: Space, open: (List<Message>, Int) -> Unit, goTo: (Message) 
 }
 
 @Composable
+private fun SearchHelp() = Text("Looks in messages and the names of files. Hidden text is never found.", Modifier.padding(horizontal = 4.dp, vertical = 12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+
+@Composable
 private fun Empty(text: String) = Text(text, Modifier.fillMaxWidth().padding(32.dp), textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
 @Composable
-private fun Result(space: Space, m: Message, words: List<String>, go: () -> Unit) = Column(Modifier.fillMaxWidth().clickable(onClick = go).padding(horizontal = 16.dp, vertical = 10.dp)) {
-    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-        Text(if (m.mine) "You" else space.otherName, style = MaterialTheme.typography.labelLarge)
+private fun Result(space: Space, m: Message, words: List<String>, first: Boolean, last: Boolean, go: () -> Unit) = Column(
+    Modifier.fillMaxWidth().clip(RoundedCornerShape(if (first) 22.dp else 0.dp, if (first) 22.dp else 0.dp, if (last) 22.dp else 0.dp, if (last) 22.dp else 0.dp))
+        .background(MaterialTheme.colorScheme.surfaceContainer).clickable(onClickLabel = "Show in chat", onClick = go),
+) {
+    Row(Modifier.fillMaxWidth().padding(start = edge, end = edge, top = 10.dp), Arrangement.SpaceBetween) {
+        Text(if (m.mine) "You" else space.otherName, style = MaterialTheme.typography.titleMedium)
         Text("${dayName(day(m.at))} ${time(m.at)}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     val text = Search.around(m.doc?.name ?: Hidden.dots(m.text), words)
@@ -129,6 +156,6 @@ private fun Result(space: Space, m: Message, words: List<String>, go: () -> Unit
                 at = text.indexOf(w, at + w.length, ignoreCase = true)
             }
         }
-    }, maxLines = 3, overflow = TextOverflow.Ellipsis)
-    HorizontalDivider(Modifier.padding(top = 10.dp))
+    }, Modifier.padding(start = edge, end = edge, bottom = 10.dp), style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
+    if (!last) RowDivider()
 }

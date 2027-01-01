@@ -16,7 +16,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -82,10 +82,10 @@ fun SetupScreen(app: App, space: Space, tabs: @Composable () -> Unit, onSettings
         return
     }
 
-    Scaffold(topBar = { Column { TopBar("Set up", null, onSettings = onSettings); tabs() } }) { pad ->
+    Scaffold(topBar = { Column { TopBar("Set up", null, onSettings = onSettings, below = tabs); UpdateNotice(app.updates) } }) { pad ->
         Column(
-            Modifier.padding(pad).consumeWindowInsets(pad).fillMaxSize().verticalScroll(rememberScrollState()).imePadding().padding(24.dp),
-            Arrangement.spacedBy(16.dp),
+            Modifier.padding(pad).consumeWindowInsets(pad).fillMaxSize().verticalScroll(rememberScrollState()).imePadding().padding(edge),
+            Arrangement.spacedBy(12.dp),
         ) {
             when (phase) {
                 Phase.New -> Welcome(name, { name = it }, busy, test == null, { scanning = true }) {
@@ -96,15 +96,15 @@ fun SetupScreen(app: App, space: Space, tabs: @Composable () -> Unit, onSettings
                     var code by remember { mutableStateOf<String?>(null) }
                     LaunchedEffect(Unit) { work { code = space.invite() } }
                     Title("Connect the other phone")
-                    Text("1. On the other phone, tap “Scan the setup code” and scan this:")
+                    Text("1. On the other phone, tap “Scan the setup code” and scan this:", style = MaterialTheme.typography.bodyMedium)
                     code?.let { QrImage(it) }
-                    Text("2. The other phone then shows a code of its own. Scan it with this phone.")
+                    Text("2. The other phone then shows a code of its own. Scan it with this phone.", style = MaterialTheme.typography.bodyMedium)
                     Button({ scanning = true }, Modifier.fillMaxWidth(), enabled = code != null && !busy) { Text("Scan the other phone’s code") }
                     TextButton({ work { code = space.invite() } }) { Text("Make a new code") }
                 }
                 Phase.ShowCard -> {
                     Title("One last step")
-                    Text("Let the first phone scan this code. When it says the chat is ready, tap Done here.")
+                    Text("Let the first phone scan this code. When it says the chat is ready, tap Done here.", style = MaterialTheme.typography.bodyMedium)
                     QrImage(remember { space.cardCode() })
                     Button({ work { space.finish() } }, Modifier.fillMaxWidth()) { Text("Done") }
                 }
@@ -117,24 +117,22 @@ fun SetupScreen(app: App, space: Space, tabs: @Composable () -> Unit, onSettings
 }
 
 @Composable
-private fun Title(s: String) = Text(s, style = MaterialTheme.typography.headlineSmall)
+private fun Title(s: String) = Text(s, style = MaterialTheme.typography.titleLarge)
 
 @Composable
 private fun ColumnScope.Welcome(name: String, onName: (String) -> Unit, busy: Boolean, offerTest: Boolean, scan: () -> Unit, test: () -> Unit) {
     Title("Messages for just the two of you")
-    Text("Everything is locked on your phone before it is sent. Only your two phones, and the recovery key on paper, can open it.")
+    Text("Everything is locked on your phone before it is sent. Only your two phones, and the recovery key on paper, can open it.", style = MaterialTheme.typography.bodyMedium)
     OutlinedTextField(
-        name, { onName(it.take(40)) }, Modifier.fillMaxWidth(), label = { Text("Your name") }, singleLine = true,
+        name, { onName(it.take(40)) }, Modifier.fillMaxWidth(), label = { Text("Your name") }, singleLine = true, shape = RoundedCornerShape(18.dp), colors = fieldColours(),
         supportingText = { Text("Only shown on the other phone.") },
         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
     )
     Button(scan, Modifier.fillMaxWidth(), enabled = name.isNotBlank() && !busy) { Text("Scan the setup code") }
-    if (offerTest) Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), Arrangement.spacedBy(8.dp)) {
-            Text("Just want to try it?", style = MaterialTheme.typography.titleMedium)
-            Text("Chat with a test partner that lives inside this phone. Nobody else sees it, and you can remove it whenever you like.")
-            OutlinedButton(test, enabled = !busy) { Text("Try it with a test partner") }
-        }
+    if (offerTest) PlainCard {
+        Text("Just want to try it?", style = MaterialTheme.typography.titleMedium)
+        Text("Chat with a test partner that lives inside this phone. Nobody else sees it, and you can remove it whenever you like.", style = MaterialTheme.typography.bodyMedium)
+        OutlinedButton(test, enabled = !busy) { Text("Try it with a test partner") }
     }
 }
 
@@ -149,16 +147,16 @@ private fun ColumnScope.Recovery(done: (String) -> Unit) {
         onDispose { activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
     }
     Title("Your recovery key")
-    Text("Write this down on two pieces of paper and keep them in different places. With it, you can open the backup even without the phones and this app.")
-    Card(Modifier.fillMaxWidth()) {
+    Text("Write this down on two pieces of paper and keep them in different places. With it, you can open the backup even without the phones and this app.", style = MaterialTheme.typography.bodyMedium)
+    PlainCard {
         Text(
             key.chunked(4).chunked(4).joinToString("\n") { it.joinToString("  ") },
-            Modifier.padding(16.dp), fontFamily = FontFamily.Monospace, fontSize = 19.sp, lineHeight = 30.sp,
+            fontFamily = FontFamily.Monospace, fontSize = 19.sp, lineHeight = 30.sp,
         )
     }
-    Text("It is shown only once and is not kept on this phone. Anyone who has it and a copy of the backup can read everything.")
+    Text("It is shown only once and is not kept on this phone. Anyone who has it and a copy of the backup can read everything.", style = MaterialTheme.typography.bodyMedium)
     OutlinedTextField(
-        typed, { typed = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("The last 6 characters, from your paper") },
+        typed, { typed = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("The last 6 characters, from your paper") }, shape = RoundedCornerShape(18.dp), colors = fieldColours(),
         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, autoCorrectEnabled = false),
     )
     Button({ done(key) }, Modifier.fillMaxWidth(), enabled = typed.filterNot(Char::isWhitespace).equals(key.takeLast(6), ignoreCase = true)) {

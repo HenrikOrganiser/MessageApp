@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -105,44 +106,30 @@ fun PdfScreen(space: Space, doc: Doc, buttons: @Composable () -> Unit, openElsew
     }
     DisposableEffect(Unit) { onDispose { pdf?.let { app.scope.launch(Dispatchers.IO) { it.close() } } } }
     BackHandler(onBack = close)
-    Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding()) {
-        Row(Modifier.fillMaxWidth().padding(8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-            IconButton(close) { Icon(painterResource(R.drawable.ic_close), "Close", tint = Color.White) }
-            Text(doc.name, Modifier.weight(1f), color = Color.White, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-            Surface(shape = RoundedCornerShape(24.dp)) { buttons() }
-        }
-        Box(Modifier.weight(1f).fillMaxWidth().clipToBounds(), Alignment.Center) {
+    val pager = rememberPagerState { pdf?.pages ?: 0 }
+    Viewer(doc.name, null, "page", pager, close, buttons) {
+        Box(Modifier.fillMaxSize(), Alignment.Center) {
             val open = pdf
             if (error != null) Column(Modifier.padding(24.dp), Arrangement.spacedBy(16.dp), Alignment.CenterHorizontally) {
                 Text(error!!, color = Color.White, textAlign = TextAlign.Center)
                 Button(openElsewhere) { Text("Open in another app") }
             }
             else if (open == null) CircularProgressIndicator(color = Color.White)
-            else Pages(open)
+            else Pages(open, pager)
         }
     }
 }
 
 @Composable
-private fun Pages(pdf: Pdf) {
-    val pager = rememberPagerState { pdf.pages }
-    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-        ZoomPager(pager, Modifier.weight(1f)) { n, zoomed ->
-            var broken by remember { mutableStateOf(false) }
-            val picture by produceState<Bitmap?>(null, n) {
-                withContext(Dispatchers.IO) { runCatching { pdf.page(n, 3000) } }.onSuccess { value = it }.onFailure { broken = true }
-            }
-            Box(Modifier.fillMaxSize(), Alignment.Center) {
-                val shown = picture
-                if (shown != null) Image(
-                    shown.asImageBitmap(), "Page ${n + 1}",
-                    Modifier.fillMaxSize().then(zoomed),
-                    contentScale = ContentScale.Fit,
-                )
-                else if (broken) Text("This page can’t be shown.", color = Color.White)
-                else CircularProgressIndicator(color = Color.White)
-            }
-        }
-        if (pdf.pages > 1) Text("Page ${pager.currentPage + 1} of ${pdf.pages}", Modifier.padding(12.dp), color = Color.White)
+private fun Pages(pdf: Pdf, pager: PagerState) = ZoomPager(pager, Modifier.fillMaxSize()) { n, zoomed ->
+    var broken by remember { mutableStateOf(false) }
+    val picture by produceState<Bitmap?>(null, n) {
+        withContext(Dispatchers.IO) { runCatching { pdf.page(n, 3000) } }.onSuccess { value = it }.onFailure { broken = true }
+    }
+    Box(Modifier.fillMaxSize(), Alignment.Center) {
+        val shown = picture
+        if (shown != null) Image(shown.asImageBitmap(), "Page ${n + 1}", Modifier.fillMaxSize().then(zoomed), contentScale = ContentScale.Fit)
+        else if (broken) Text("This page can’t be shown.", color = Color.White)
+        else CircularProgressIndicator(color = Color.White)
     }
 }

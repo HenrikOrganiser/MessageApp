@@ -21,6 +21,14 @@ class Release(val version: String, val date: LocalDate, notes: List<String>) {
  */
 object ChangeNotes {
     val all = listOf(
+        release("0.11", "2027-01-01",
+            "A new look: rounder shapes, a coloured top on every page, clearer letters and new icons. The colours are the same, with white cards in light mode.",
+            "A new version shows as a card in the settings and above the chat. Choose Later to hide it there. You see how the download is going, and can use the browser if it doesn't work.",
+            "Photos and PDFs have arrows, and Save and Share are at the bottom. The search box is at the top of its page.",
+            "Hidden text shows as a bar instead of dots.",
+            "The app asks before Android does if it may show notifications, and the settings tell you when they are off.",
+            "{Your answers Later and Not now are saved on this phone.}",
+        ),
         release("0.10", "2027-01-01",
             "Swiping to reply is smooth. The message follows your finger and always slides back, where it could jump or get stuck before.",
             "The line above the message field now opens and closes gently, so the chat doesn't jump.",
@@ -131,7 +139,7 @@ object DataNotes {
             "There is no backup in OneDrive yet.",
         ),
         DataPlace("On this phone",
-            "An encrypted copy of the chat, and your choices in Settings. The phone's own backup doesn't include them.",
+            "{Changed in 0.11} An encrypted copy of the chat, your choices in Settings, {and whether you answered Later to an update or Not now to notifications.} The phone's own backup doesn't include them.",
             "{New in 0.9} When a message has been deleted, only a line that says so, and when it was sent, is kept.",
             "{New in 0.6} Hidden text has a key of its own, which only opens with your fingerprint or the phone's PIN.",
             "A photo you take in the app is kept in the app's private storage until you send or remove it. If you do neither, it is deleted after a day or more.",

@@ -18,7 +18,6 @@ import android.os.CancellationSignal
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -34,9 +33,7 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.withContext
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -250,9 +247,7 @@ private fun Home(app: App, wanted: String?, camera: (Space) -> Unit, opened: () 
         )
     }
 
-    val askNotify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
-    val ready = mainPhase == Phase.Ready || test != null
-    LaunchedEffect(ready) { if (ready) askNotify.launch(Manifest.permission.POST_NOTIFICATIONS) }
+    if (mainPhase == Phase.Ready || test != null) NotificationQuestion(app)
 
     if (settings) {
         BackHandler { settings = false }
@@ -260,10 +255,8 @@ private fun Home(app: App, wanted: String?, camera: (Space) -> Unit, opened: () 
         return
     }
     val tabs: @Composable () -> Unit = {
-        UpdateCard(app, short = true)
-        if (test != null) PrimaryTabRow(if (space.isTest) 1 else 0) {
-            Tab(!space.isTest, { chosen = "main" }, text = { Text(if (mainPhase == Phase.Ready) app.main.otherName else "Set up") })
-            Tab(space.isTest, { chosen = "test" }, text = { Text("Test partner") })
+        if (test != null) Segments(listOf(if (mainPhase == Phase.Ready) app.main.otherName else "Set up", "Test partner"), if (space.isTest) 1 else 0) {
+            chosen = if (it == 1) "test" else "main"
         }
     }
     val phase by space.phase.collectAsState()

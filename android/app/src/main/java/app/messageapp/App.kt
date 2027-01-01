@@ -49,6 +49,11 @@ class App : Application() {
         get() = prefs.getBoolean("appLock", false)
         set(value) = prefs.edit().putBoolean("appLock", value).apply()
 
+    /** The person has answered the app's own question about notifications. */
+    var notificationsAnswered: Boolean
+        get() = prefs.getBoolean("notificationsAnswered", false)
+        set(value) = prefs.edit().putBoolean("notificationsAnswered", value).apply()
+
     override fun onCreate() {
         super.onCreate()
         System.loadLibrary("sqlcipher")

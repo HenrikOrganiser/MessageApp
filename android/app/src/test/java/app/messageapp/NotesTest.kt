@@ -33,7 +33,7 @@ class NotesTest {
 
     @Test fun everythingSavedOnThePhone() {
         assertEquals("app", find("getSharedPreferences\\(\"([^\"]+)\""))
-        assertEquals("appLock test textWhenLocked update updateCheck", find("\\.put(?:Boolean|Long|Int|String)\\(\"([^\"]+)\""))
+        assertEquals("appLock notificationsAnswered test textWhenLocked update updateCheck updateLater", find("\\.put(?:Boolean|Long|Int|String)\\(\"([^\"]+)\""))
         assertEquals("card cards chat code cursor erase hidden identity phase push recovery sha url", find("store\\[\"([a-z]+)[:\"]"))
         assertEquals("kv message missing outbox reaction seen", find("CREATE TABLE ([a-z]+)"))
         assertEquals("chats", find("filesDir, \"([a-z]+)"))

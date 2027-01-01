@@ -74,3 +74,7 @@ The tests on an emulator need `./build-core.sh android/arm64,android/amd64`. For
     server run -data DIR -listen 127.0.0.1:8080 -firebase KEYFILE
 
 It speaks plain HTTP on the local address, so put a tunnel or proxy with TLS in front of it. The app refuses addresses without https.
+
+## Licences of others
+
+The font is [Nunito](https://github.com/googlefonts/nunito), under the SIL Open Font License 1.1. The licence is in `android/app/src/main/assets/NUNITO-OFL.txt`. The icons are drawn for this app.

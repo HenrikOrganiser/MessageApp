@@ -41,6 +41,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -121,19 +122,6 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun TopBar(title: String, subtitle: String?, onBack: (() -> Unit)? = null, onSettings: (() -> Unit)? = null, onTitle: (() -> Unit)? = null) = TopAppBar(
-    title = {
-        Column(if (onTitle == null) Modifier else Modifier.fillMaxWidth().clickable(onClickLabel = "Photos and search", onClick = onTitle)) {
-            Text(title, style = MaterialTheme.typography.titleLarge)
-            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    },
-    navigationIcon = { if (onBack != null) IconButton(onBack) { Icon(painterResource(R.drawable.ic_back), "Back") } },
-    actions = { if (onSettings != null) IconButton(onSettings) { Icon(painterResource(R.drawable.ic_settings), "Settings") } },
-)
 
 private val british = Locale.UK
 private val clock = DateTimeFormatter.ofPattern("HH:mm", british)
@@ -339,11 +327,15 @@ fun ChatScreen(space: Space, tabs: @Composable () -> Unit, onCamera: () -> Unit,
     }
 
     Scaffold(topBar = {
-        Column { TopBar(space.otherName, linkText(link, counts.first), onSettings = onSettings, onTitle = { about = true }); tabs() }
+        Column {
+            TopBar(space.otherName, linkText(link, counts.first), onSettings = onSettings, onTitle = { about = true }, below = tabs)
+            UpdateNotice(App.of(context).updates)
+        }
     }) { pad ->
-        Column(Modifier.padding(pad).consumeWindowInsets(pad).fillMaxSize().imePadding()) {
+        // The bottom bar itself continues behind the phone's own buttons.
+        Column(Modifier.padding(top = pad.calculateTopPadding()).fillMaxSize().imePadding()) {
             if (counts.second > 0) Note(if (counts.second == 1) "One message from ${space.otherName} is missing." else "${counts.second} messages from ${space.otherName} are missing.")
-            LazyColumn(Modifier.weight(1f).fillMaxWidth(), list, reverseLayout = true, contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp)) {
+            LazyColumn(Modifier.weight(1f).fillMaxWidth(), list, reverseLayout = true, contentPadding = androidx.compose.foundation.layout.PaddingValues(edge, 10.dp)) {
                 if (preparing > 0) item("preparing") {
                     Text("Preparing…", Modifier.fillMaxWidth().padding(8.dp), textAlign = TextAlign.End, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -373,78 +365,85 @@ fun ChatScreen(space: Space, tabs: @Composable () -> Unit, onCamera: () -> Unit,
                     Text("Say hello. Everything you send is locked on this phone before it is sent.", Modifier.fillMaxWidth().padding(32.dp), textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            AnimatedVisibility(answering != null) { lastAnswering[0]?.let { ReplyBar(space, it) { replyTo = null } } }
-            if (picked.isNotEmpty()) Picked(picked, original, { original = it }) { uri -> space.picked.update { it - uri }; Camera.forget(context, uri) }
-            if (pickedFiles.isNotEmpty()) PickedFiles(pickedFiles) { f -> space.pickedFiles.update { it - f } }
-            recording?.let { r ->
-                RecordingBar(r, { space.recorder.discard() }) {
-                    val taken = space.recorder.take()
-                    val about = answering?.id
-                    if (taken != null) replyTo = null
-                    if (taken == null) Toast.makeText(context, "That was too short to send.", Toast.LENGTH_SHORT).show()
-                    // Not tied to the screen, so leaving the chat doesn't stop it.
-                    else App.of(context).scope.launch(Dispatchers.IO) {
-                        val (file, ms) = taken
-                        try {
-                            space.sendVoice(file.readBytes(), ms, about)
-                        } catch (_: Exception) {
-                            space.problems.emit("The voice message couldn’t be sent.")
-                        } finally {
-                            file.delete()
+            BottomBar {
+                AnimatedVisibility(answering != null) { lastAnswering[0]?.let { ReplyBar(space, it) { replyTo = null } } }
+                if (picked.isNotEmpty()) Picked(picked, original, { original = it }) { uri -> space.picked.update { it - uri }; Camera.forget(context, uri) }
+                if (pickedFiles.isNotEmpty()) PickedFiles(pickedFiles) { f -> space.pickedFiles.update { it - f } }
+                recording?.let { r ->
+                    RecordingBar(r, { space.recorder.discard() }) {
+                        val taken = space.recorder.take()
+                        val about = answering?.id
+                        if (taken != null) replyTo = null
+                        if (taken == null) Toast.makeText(context, "That was too short to send.", Toast.LENGTH_SHORT).show()
+                        // Not tied to the screen, so leaving the chat doesn't stop it.
+                        else App.of(context).scope.launch(Dispatchers.IO) {
+                            val (file, ms) = taken
+                            try {
+                                space.sendVoice(file.readBytes(), ms, about)
+                            } catch (_: Exception) {
+                                space.problems.emit("The voice message couldn’t be sent.")
+                            } finally {
+                                file.delete()
+                            }
                         }
                     }
+                    return@BottomBar
                 }
-                return@Column
-            }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), Arrangement.spacedBy(4.dp), Alignment.Bottom) {
-                IconButton({ pick.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }, Modifier.size(44.dp, 56.dp)) {
-                    Icon(painterResource(R.drawable.ic_photo), "Choose photos", tint = MaterialTheme.colorScheme.primary)
+                Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp), Arrangement.spacedBy(4.dp), Alignment.Bottom) {
+                    IconButton({ pick.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }, Modifier.size(42.dp, 56.dp)) {
+                        Icon(painterResource(R.drawable.ic_photo), "Choose photos", tint = MaterialTheme.colorScheme.primary)
+                    }
+                    IconButton(onCamera, Modifier.size(42.dp, 56.dp)) {
+                        Icon(painterResource(R.drawable.ic_camera), "Take a photo", tint = MaterialTheme.colorScheme.primary)
+                    }
+                    OutlinedTextField(
+                        field, { new ->
+                            val now = if (Hidden.MARK in new.text) TextFieldValue(Hidden.clean(new.text)) else new
+                            if (now.text.length <= 20_000) {
+                                covered = Hidden.edited(field.text, now.text, now.selection.end, covered)
+                                field = now
+                            }
+                        }, Modifier.weight(1f).focusRequester(typing), visualTransformation = Cover(covered, MaterialTheme.colorScheme.secondaryContainer), placeholder = { Text("Message") }, maxLines = 6, shape = RoundedCornerShape(28.dp), colors = fieldColours(),
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                        trailingIcon = if (text.isNotBlank()) ({
+                            IconButton({ ifHideable { covered = Hidden.toggle(field.text, field.selection.start, field.selection.end, covered) } }) {
+                                Icon(painterResource(R.drawable.ic_hide), "Hide the selected text, or all of it", tint = if (covered.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary)
+                            }
+                        }) else ({
+                            IconButton({ pickFiles.launch(arrayOf("*/*")) }) { Icon(painterResource(R.drawable.ic_attach), "Attach files", tint = MaterialTheme.colorScheme.primary) }
+                        }),
+                    )
+                    if (text.isBlank() && picked.isEmpty() && pickedFiles.isEmpty()) FilledIconButton({ askMicrophone.launch(Manifest.permission.RECORD_AUDIO) }, Modifier.size(56.dp)) {
+                        Icon(painterResource(R.drawable.ic_mic), "Record a voice message")
+                    } else FilledIconButton({
+                        Share.used(context, space)
+                        val words = text.trim()
+                        val skipped = text.length - text.trimStart().length
+                        val spans = covered.map { Span((it.start - skipped).coerceIn(0, words.length), (it.end - skipped).coerceIn(0, words.length)) }.filter { it.start < it.end }
+                        val photos = picked
+                        val full = original
+                        val documents = pickedFiles
+                        val about = answering?.id // goes with the text, or else with the first photo or file
+                        replyTo = null
+                        space.pickedFiles.value = emptyList()
+                        field = TextFieldValue("")
+                        covered = emptyList()
+                        space.picked.value = emptyList()
+                        original = false // back to reduced after each send
+                        if (photos.isNotEmpty()) space.sendPhotos(photos, full, about.takeIf { words.isEmpty() })
+                        if (documents.isNotEmpty()) space.sendFiles(documents, about.takeIf { words.isEmpty() && photos.isEmpty() })
+                        if (words.isNotEmpty()) scope.launch(Dispatchers.IO) { space.sendText(words, spans, about) }
+                    }, Modifier.size(56.dp)) { Icon(painterResource(R.drawable.ic_send), "Send") }
                 }
-                IconButton(onCamera, Modifier.size(44.dp, 56.dp)) {
-                    Icon(painterResource(R.drawable.ic_camera), "Take a photo", tint = MaterialTheme.colorScheme.primary)
-                }
-                OutlinedTextField(
-                    field, { new ->
-                        val now = if (Hidden.MARK in new.text) TextFieldValue(Hidden.clean(new.text)) else new
-                        if (now.text.length <= 20_000) {
-                            covered = Hidden.edited(field.text, now.text, now.selection.end, covered)
-                            field = now
-                        }
-                    }, Modifier.weight(1f).focusRequester(typing), visualTransformation = Cover(covered, MaterialTheme.colorScheme.secondaryContainer), placeholder = { Text("Message") }, maxLines = 6, shape = RoundedCornerShape(28.dp),
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                    trailingIcon = if (text.isNotBlank()) ({
-                        IconButton({ ifHideable { covered = Hidden.toggle(field.text, field.selection.start, field.selection.end, covered) } }) {
-                            Icon(painterResource(R.drawable.ic_hide), "Hide the selected text, or all of it", tint = if (covered.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary)
-                        }
-                    }) else ({
-                        IconButton({ pickFiles.launch(arrayOf("*/*")) }) { Icon(painterResource(R.drawable.ic_attach), "Attach files", tint = MaterialTheme.colorScheme.primary) }
-                    }),
-                )
-                if (text.isBlank() && picked.isEmpty() && pickedFiles.isEmpty()) FilledIconButton({ askMicrophone.launch(Manifest.permission.RECORD_AUDIO) }, Modifier.size(56.dp)) {
-                    Icon(painterResource(R.drawable.ic_mic), "Record a voice message")
-                } else FilledIconButton({
-                    Share.used(context, space)
-                    val words = text.trim()
-                    val skipped = text.length - text.trimStart().length
-                    val spans = covered.map { Span((it.start - skipped).coerceIn(0, words.length), (it.end - skipped).coerceIn(0, words.length)) }.filter { it.start < it.end }
-                    val photos = picked
-                    val full = original
-                    val documents = pickedFiles
-                    val about = answering?.id // goes with the text, or else with the first photo or file
-                    replyTo = null
-                    space.pickedFiles.value = emptyList()
-                    field = TextFieldValue("")
-                    covered = emptyList()
-                    space.picked.value = emptyList()
-                    original = false // back to reduced after each send
-                    if (photos.isNotEmpty()) space.sendPhotos(photos, full, about.takeIf { words.isEmpty() })
-                    if (documents.isNotEmpty()) space.sendFiles(documents, about.takeIf { words.isEmpty() && photos.isEmpty() })
-                    if (words.isNotEmpty()) scope.launch(Dispatchers.IO) { space.sendText(words, spans, about) }
-                }, Modifier.size(56.dp)) { Icon(painterResource(R.drawable.ic_send), "Send") }
             }
         }
     }
 }
+
+/** Where messages are written, and what is about to be sent with them. */
+@Composable
+private fun BottomBar(content: @Composable ColumnScope.() -> Unit) =
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer) { Column(Modifier.fillMaxWidth().navigationBarsPadding(), content = content) }
 
 private fun length(ms: Long) = "%d:%02d".format(ms / 60_000, ms / 1000 % 60)
 
@@ -489,8 +488,8 @@ private fun VoiceRow(space: Space, m: Message, voice: Voice) {
 }
 
 @Composable
-private fun Note(text: String) = Surface(Modifier.fillMaxWidth().padding(8.dp), RoundedCornerShape(12.dp), MaterialTheme.colorScheme.secondaryContainer) {
-    Text(text, Modifier.padding(12.dp), style = MaterialTheme.typography.bodyMedium)
+private fun Note(text: String) = Surface(Modifier.fillMaxWidth().padding(8.dp), RoundedCornerShape(16.dp), MaterialTheme.colorScheme.secondaryContainer) {
+    Text(text, Modifier.padding(horizontal = 14.dp, vertical = 10.dp), style = MaterialTheme.typography.bodyMedium)
 }
 
 @Composable
@@ -642,10 +641,10 @@ private fun DeleteDialog(m: Message, close: () -> Unit, delete: () -> Unit) = Al
         Text("$what is deleted from both phones and from the Pi. This can’t be undone." + if (m.files.isNotEmpty()) " Copies that either of you has saved or shared stay where they are." else "")
     },
     confirmButton = { TextButton(delete) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
-    dismissButton = { TextButton(close) { Text("Cancel") } },
+    dismissButton = { TextButton(close) { Text("Keep") } },
 )
 
-private fun bubbleShape(mine: Boolean) = RoundedCornerShape(18.dp, 18.dp, if (mine) 4.dp else 18.dp, if (mine) 18.dp else 4.dp)
+private fun bubbleShape(mine: Boolean) = RoundedCornerShape(22.dp, 22.dp, if (mine) 6.dp else 22.dp, if (mine) 22.dp else 6.dp)
 
 /** Save, with a choice of where, and Share. */
 @Composable
@@ -697,12 +696,9 @@ fun Thumb(space: Space, p: Photo, modifier: Modifier) {
 private fun PhotoScreen(space: Space, photos: List<Message>, first: Int, buttons: @Composable (Message) -> Unit, close: () -> Unit) {
     val pager = rememberPagerState(first) { photos.size }
     BackHandler(onBack = close)
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    val m = photos[pager.currentPage]
+    Viewer(if (m.mine) "You" else space.otherName, "${dayName(day(m.at))} ${time(m.at)}", "photo", pager, close, { buttons(m) }) {
         ZoomPager(pager, Modifier.fillMaxSize()) { n, zoomed -> FullPhoto(space, photos[n].photo!!, zoomed) }
-        Row(Modifier.fillMaxWidth().statusBarsPadding().padding(8.dp), Arrangement.SpaceBetween) {
-            IconButton(close, Modifier.background(Color(0x66000000), RoundedCornerShape(24.dp))) { Icon(painterResource(R.drawable.ic_close), "Close", tint = Color.White) }
-            Surface(shape = RoundedCornerShape(24.dp)) { Row { buttons(photos[pager.currentPage]) } }
-        }
     }
 }
 
@@ -721,6 +717,6 @@ private fun FullPhoto(space: Space, p: Photo, zoomed: Modifier) {
     }
     Box(Modifier.fillMaxSize()) {
         picture?.let { Image(it.asImageBitmap(), "Photo", Modifier.fillMaxSize().then(zoomed), contentScale = ContentScale.Fit) }
-        error?.let { Text(it, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(24.dp), color = Color.White) }
+        error?.let { Text(it, Modifier.align(Alignment.Center).padding(24.dp), color = Color.White, textAlign = TextAlign.Center) }
     }
 }

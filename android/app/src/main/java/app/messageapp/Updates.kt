@@ -7,13 +7,12 @@ import android.content.Intent
 import android.content.pm.PackageInfo
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
-import android.net.Uri
-import android.provider.Settings
 import android.util.Log
 import app.messageapp.go.core.Core
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.json.JSONException
 import org.json.JSONObject
@@ -25,6 +24,14 @@ import java.net.URL
 
 class Update(val code: Long, val name: String, val notes: String, val file: String, val sha256: String)
 
+enum class Stage { Idle, Checking, Downloading, Installing }
+
+/** What is going on with an update. [latestAt] is when the person last checked and had the latest version. */
+data class UpdateState(
+    val stage: Stage = Stage.Idle, val part: Float = 0f, val problem: String? = null, val offerBrowser: Boolean = false,
+    val latestAt: Long? = null, val justFound: Boolean = false, val asksPermission: Boolean = false,
+)
+
 /**
  * Fetches new versions from the project's public page on GitHub. Nothing about
  * the person or the chat is sent. Android asks before it installs anything.
@@ -34,39 +41,61 @@ class Updates(private val app: App) {
 
     /** A newer version than this one. It is remembered, so it still shows after a restart. */
     val available = MutableStateFlow(prefs.getString("update", null)?.let { runCatching { read(it) }.getOrNull() })
+    val state = MutableStateFlow(UpdateState())
 
-    /** What is going on, in words, or null. */
-    val note = MutableStateFlow<String?>(null)
-    val busy = MutableStateFlow(false)
+    /** The version the person chose Later for. It then only shows in the settings. */
+    val later = MutableStateFlow(prefs.getLong("updateLater", 0))
+
+    fun hide() {
+        val code = available.value?.code ?: return
+        prefs.edit().putLong("updateLater", code).apply()
+        later.value = code
+    }
 
     /** At most twice a day, when the app is opened. Says nothing if it fails. */
     fun checkNowAndThen() {
         val last = prefs.getLong("updateCheck", 0)
-        if (System.currentTimeMillis() - last !in 0..HALF_DAY) work { check() }
+        if (state.value.stage != Stage.Idle || System.currentTimeMillis() - last in 0..HALF_DAY) return
+        app.scope.launch(Dispatchers.IO) { quietly { check() } }
     }
 
-    fun checkByHand() = work {
-        note.value = "Checking…"
-        note.value = try {
-            check()
-            if (available.value == null) "You have the latest version." else null
-        } catch (_: IOException) {
-            "Couldn’t check for updates. Try again when you’re online."
-        }
-    }
-
-    private fun work(job: () -> Unit) {
-        if (!busy.compareAndSet(false, true)) return
+    fun checkByHand() {
+        if (state.value.stage != Stage.Idle) return
+        state.value = UpdateState(Stage.Checking)
         app.scope.launch(Dispatchers.IO) {
-            try {
-                job()
+            state.value = try {
+                check()
+                if (available.value == null) UpdateState(latestAt = System.currentTimeMillis()) else UpdateState(justFound = true)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                Log.w("update", "failed: ${e.javaClass.simpleName}")
-            } finally {
-                busy.value = false
+                UpdateState(problem = reason(e))
             }
         }
+    }
+
+    /** The settings have shown what was found. */
+    fun shown() = state.update { it.copy(justFound = false) }
+    fun closePermission() = state.update { it.copy(asksPermission = false) }
+
+    /** The update did not happen. The person always sees why. */
+    fun stopped(problem: String, offerBrowser: Boolean) { state.value = UpdateState(problem = problem, offerBrowser = offerBrowser && available.value != null) }
+
+    /** The same file, for someone who would rather download it in the browser. */
+    fun address(): String = BuildConfig.UPDATE_URL + available.value?.file.orEmpty()
+
+    private fun reason(e: Exception) = when (e) {
+        is Refusal -> e.message.orEmpty()
+        is IOException -> "The update couldn’t be fetched. Check the connection and try again."
+        else -> "Something went wrong with the update. Nothing is changed."
+    }
+
+    private inline fun quietly(job: () -> Unit) = try {
+        job()
+    } catch (e: Exception) {
+        if (e is CancellationException) throw e
+        Log.w("update", "failed: ${e.javaClass.simpleName}")
+        Unit
     }
 
     private fun check() {
@@ -89,16 +118,25 @@ class Updates(private val app: App) {
         .takeIf { it.code > BuildConfig.VERSION_CODE }
 
     fun install() {
-        val u = available.value ?: return
+        if (available.value == null) return
+        // While Android's question is open, or was lost, it can be tapped again.
+        val stage = state.value.stage
+        if (stage == Stage.Checking || stage == Stage.Downloading) return
         if (!app.packageManager.canRequestPackageInstalls()) {
-            note.value = "Switch on “Allow from this source”, go back here, and tap Update again. You only do this once."
-            app.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${app.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            state.value = UpdateState(asksPermission = true)
             return
         }
-        work {
+        state.value = UpdateState(Stage.Downloading)
+        app.scope.launch(Dispatchers.IO) {
             val file = File(app.cacheDir, "update.apk")
             try {
-                note.value = "Downloading…"
+                // A newer one may have been published since the last check.
+                quietly { check() }
+                val u = available.value
+                if (u == null) {
+                    state.value = UpdateState()
+                    return@launch
+                }
                 open(u.file).use { c ->
                     val total = c.contentLength.toLong()
                     file.outputStream().use { out ->
@@ -110,17 +148,18 @@ class Updates(private val app: App) {
                             out.write(part, 0, n)
                             have += n
                             if (have > MAX_SIZE) throw IOException("too large")
-                            if (total > 0) note.value = "Downloading… ${have * 100 / total}%"
+                            if (total > 0) state.value = UpdateState(Stage.Downloading, (have.toFloat() / total).coerceAtMost(1f))
                         }
                     }
                 }
                 verify(file, u)
-                note.value = "Android asks you to confirm."
+                state.value = UpdateState(Stage.Installing)
                 hand(file)
-            } catch (e: Refusal) {
-                note.value = e.message
-            } catch (_: IOException) {
-                note.value = "The download stopped. Try again when you’re online."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("update", "failed: ${e.javaClass.simpleName}")
+                stopped(reason(e), offerBrowser = e !is Refusal)
             } finally {
                 file.delete()
             }
@@ -143,13 +182,19 @@ class Updates(private val app: App) {
     private fun signers(p: PackageInfo): Set<String> =
         p.signingInfo?.apkContentsSigners.orEmpty().map { Core.shA256(it.toByteArray()) }.toSet()
 
+    /** The installation that is going on. */
+    @Volatile var session = -1
+        private set
+
     private fun hand(file: File) {
         val installer = app.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(app.packageName)
             setSize(file.length())
         }
+        installer.mySessions.forEach { runCatching { installer.abandonSession(it.sessionId) } } // left from earlier tries
         val id = installer.createSession(params)
+        session = id
         installer.openSession(id).use { s ->
             s.openWrite("app", 0, file.length()).use { out ->
                 file.inputStream().use { it.copyTo(out) }
@@ -185,12 +230,15 @@ class Updates(private val app: App) {
 /** Android's answer about the installation. */
 class InstallReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        val note = App.of(context).updates.note
+        val updates = App.of(context).updates
+        // An earlier try that was given up answers too.
+        if (intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, updates.session) != updates.session) return
         when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
+            // A question left open from an earlier try is closed. Android would otherwise show that one again.
             PackageInstaller.STATUS_PENDING_USER_ACTION ->
-                intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)?.let { context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-            PackageInstaller.STATUS_SUCCESS, PackageInstaller.STATUS_FAILURE_ABORTED -> note.value = null
-            else -> note.value = "Android couldn’t install the update."
+                intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)?.let { context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)) }
+            PackageInstaller.STATUS_SUCCESS -> {}
+            else -> updates.stopped("The update wasn’t installed, so you still have the version from before. Tap Update to try again. If Android or Auto Blocker said that it was blocked, download it in the browser instead.", offerBrowser = true)
         }
     }
 }

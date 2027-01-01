@@ -492,7 +492,7 @@ func (p *Partner) answer(c *client.Client, got []*core.Message) bool {
 		return p.send(core.Message{Type: "text", Text: "This is a reply to your message. Tap the quote to go to it.", Reply: last.ID}, client.Outgoing{}) == nil
 	}
 	if strings.Contains(words, "hidden") {
-		return p.sendHidden("The made-up door code is "+core.HiddenMark+". Tap the dots to see it.", fmt.Sprintf("%04d", rand.IntN(10000))) == nil
+		return p.sendHidden("The made-up door code is "+core.HiddenMark+". Tap the bar to see it.", fmt.Sprintf("%04d", rand.IntN(10000))) == nil
 	}
 	if strings.Contains(words, "voice") {
 		return p.sendVoice() == nil
