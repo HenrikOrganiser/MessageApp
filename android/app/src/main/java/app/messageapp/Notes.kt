@@ -21,6 +21,10 @@ class Release(val version: String, val date: LocalDate, notes: List<String>) {
  */
 object ChangeNotes {
     val all = listOf(
+        release("0.10", "2027-01-01",
+            "Swiping to reply is smooth. The message follows your finger and always slides back, where it could jump or get stuck before.",
+            "The line above the message field now opens and closes gently, so the chat doesn't jump.",
+        ),
         release("0.9", "2027-01-01",
             "Swipe a message to the right to reply to it. The reply shows what it answers, and a tap on that takes you to the message. You can also press and hold the message and tap Reply.",
             "Hidden text shows as dots in a reply too.",

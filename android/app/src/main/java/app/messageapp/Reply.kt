@@ -1,6 +1,6 @@
 package app.messageapp
 
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animate
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
@@ -20,8 +20,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -34,6 +38,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /** A message in a few words, for notifications and quotes. Hidden text is never in it. */
@@ -50,28 +55,31 @@ fun SwipeToReply(reply: () -> Unit, content: @Composable () -> Unit) {
     val scope = rememberCoroutineScope()
     val touch = LocalHapticFeedback.current
     val far = with(LocalDensity.current) { 64.dp.toPx() }
-    val x = remember { Animatable(0f) }
+    // Moved directly while the finger is down. Only the way back is animated, so nothing can stop it halfway but a new swipe.
+    var x by remember { mutableFloatStateOf(0f) }
+    var back by remember { mutableStateOf<Job?>(null) }
     Box(
         Modifier.fillMaxWidth().draggable(
             rememberDraggableState { by ->
-                val before = x.value
-                val now = (before + by).coerceIn(0f, far * 1.3f)
-                if (before < far && now >= far) touch.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
-                scope.launch { x.snapTo(now) }
+                val before = x
+                x = (before + by).coerceIn(0f, far * 1.3f)
+                if (before < far && x >= far) touch.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
             },
             Orientation.Horizontal,
+            onDragStarted = { back?.cancel() },
             onDragStopped = {
-                if (x.value >= far) reply()
-                x.animateTo(0f)
+                if (x >= far) reply()
+                back?.cancel()
+                back = scope.launch { animate(x, 0f) { now, _ -> x = now } }
             },
         ),
     ) {
         Icon(
             painterResource(R.drawable.ic_reply), null,
-            Modifier.align(Alignment.CenterStart).padding(start = 12.dp).size(24.dp).graphicsLayer { alpha = (x.value / far).coerceIn(0f, 1f) },
+            Modifier.align(Alignment.CenterStart).padding(start = 12.dp).size(24.dp).graphicsLayer { alpha = (x / far).coerceIn(0f, 1f) },
             tint = MaterialTheme.colorScheme.primary,
         )
-        Box(Modifier.graphicsLayer { translationX = x.value }) { content() }
+        Box(Modifier.graphicsLayer { translationX = x }) { content() }
     }
 }
 

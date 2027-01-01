@@ -32,6 +32,7 @@ import androidx.activity.result.contract.ActivityResultContracts.PickMultipleVis
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
@@ -182,6 +183,8 @@ fun ChatScreen(space: Space, tabs: @Composable () -> Unit, onCamera: () -> Unit,
     val opened = remember(space) { mutableStateMapOf<String, List<String>>() }
     var replyTo by rememberSaveable(space.name) { mutableStateOf<String?>(null) }
     val answering = messages.firstOrNull { it.id == replyTo && it.type != DELETED }
+    val lastAnswering = remember(space) { arrayOf<Message?>(null) } // still shown while the bar closes
+    if (answering != null) lastAnswering[0] = answering
     val typing = remember { FocusRequester() }
     var deleting by remember(space) { mutableStateOf<Message?>(null) }
     var hiding by remember(space) { mutableStateOf<Message?>(null) }
@@ -370,7 +373,7 @@ fun ChatScreen(space: Space, tabs: @Composable () -> Unit, onCamera: () -> Unit,
                     Text("Say hello. Everything you send is locked on this phone before it is sent.", Modifier.fillMaxWidth().padding(32.dp), textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            if (answering != null) ReplyBar(space, answering) { replyTo = null }
+            AnimatedVisibility(answering != null) { lastAnswering[0]?.let { ReplyBar(space, it) { replyTo = null } } }
             if (picked.isNotEmpty()) Picked(picked, original, { original = it }) { uri -> space.picked.update { it - uri }; Camera.forget(context, uri) }
             if (pickedFiles.isNotEmpty()) PickedFiles(pickedFiles) { f -> space.pickedFiles.update { it - f } }
             recording?.let { r ->
