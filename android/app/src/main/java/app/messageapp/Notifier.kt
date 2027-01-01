@@ -45,7 +45,7 @@ class Notifier(private val app: App) {
             val isNew = shown[space.name]?.startsWith(about) != true
             val general = builder(space.name, if (last != null) "New message" else "New reaction", if (unread.size > 1) "${unread.size} unread" else null)
             post(space.name, if (hide) general.setSilentIf(!isNew) else {
-                val text = if (last != null) words(last) else "${reaction!!.emoji} to: ${space.message(reaction.message)?.let(::words) ?: "your message"}"
+                val text = if (last != null) last.inShort() else "${reaction!!.emoji} to: ${space.message(reaction.message)?.inShort() ?: "your message"}"
                 val shows = builder(space.name, space.otherName, if (unread.size > 1) "$text  (${unread.size} unread)" else text)
                     .setStyle(Notification.BigTextStyle())
                     .setPublicVersion(general.build())
@@ -64,13 +64,6 @@ class Notifier(private val app: App) {
     fun replied(space: Space, reply: String) {
         post(space.name, builder(space.name, space.otherName, "You: $reply").setOnlyAlertOnce(true))
         shown = shown - space.name
-    }
-
-    private fun words(m: Message) = when (m.type) {
-        "photo" -> "Photo"
-        "voice" -> "Voice message"
-        "file" -> "File: ${m.doc?.name}"
-        else -> Hidden.dots(m.text)
     }
 
     /** A signal came, but the Pi couldn't be reached. */

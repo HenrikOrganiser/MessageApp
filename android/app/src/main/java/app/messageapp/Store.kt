@@ -6,6 +6,9 @@ import net.zetetic.database.sqlcipher.SQLiteDatabase
 import org.json.JSONObject
 import java.io.File
 
+/** The type of a message that was deleted. Only when it was sent, and by whom, is left. */
+const val DELETED = "deleted"
+
 /** One person's reaction to a message. */
 data class Reaction(val message: String, val mine: Boolean, val emoji: String)
 
@@ -28,6 +31,8 @@ data class Message(
     val id: String, val mine: Boolean, val device: String, val seq: Long, val type: String,
     val text: String, val at: Long, val status: Status, val photo: Photo?, val saved: Boolean, val unread: Boolean,
     val reactions: List<Reaction> = emptyList(), val voice: Voice? = null, val doc: Doc? = null, val hidden: String? = null,
+    /** The message this one answers, and that message if it is still here. */
+    val reply: String? = null, val quote: Message? = null,
 ) {
     /** The files that go with it, the small one first. */
     val files get() = listOfNotNull(photo?.thumbId, photo?.fullId, voice?.fileId, doc?.fileId)
@@ -81,6 +86,10 @@ class Store(dir: File) {
             db.execSQL("ALTER TABLE message ADD COLUMN hidden TEXT")
             db.version = 5
         }
+        if (db.version == 5) tx {
+            db.execSQL("ALTER TABLE message ADD COLUMN reply TEXT")
+            db.version = 6
+        }
     }
 
     fun close() = db.close()
@@ -117,22 +126,27 @@ class Store(dir: File) {
     fun insert(m: Message, photoJson: String?, voiceJson: String? = null, docJson: String? = null) {
         db.insertWithOnConflict("message", null, ContentValues().apply {
             put("id", m.id); put("mine", m.mine); put("device", m.device); put("seq", m.seq); put("type", m.type)
-            put("text", m.text); put("at", m.at); put("status", m.status.name); put("photo", photoJson); put("voice", voiceJson); put("doc", docJson); put("hidden", m.hidden); put("unread", m.unread)
+            put("text", m.text); put("at", m.at); put("status", m.status.name); put("photo", photoJson); put("voice", voiceJson); put("doc", docJson); put("hidden", m.hidden); put("reply", m.reply); put("unread", m.unread)
         }, SQLiteDatabase.CONFLICT_IGNORE)
     }
 
     private fun message(c: Cursor) = Message(
         c.getString(0), c.getInt(1) == 1, c.getString(2), c.getLong(3), c.getString(4), c.getString(5), c.getLong(6),
         Status.valueOf(c.getString(7)), c.getString(8)?.let(::photoFrom), c.getInt(9) == 1, c.getInt(10) == 1,
-        voice = c.getString(11)?.let(::voiceFrom), doc = c.getString(12)?.let(::docFrom), hidden = c.getString(13),
+        voice = c.getString(11)?.let(::voiceFrom), doc = c.getString(12)?.let(::docFrom), hidden = c.getString(13), reply = c.getString(14),
     )
 
-    private val columns = "id,mine,device,seq,type,text,at,status,photo,saved,unread,voice,doc,hidden"
+    private val columns = "id,mine,device,seq,type,text,at,status,photo,saved,unread,voice,doc,hidden,reply"
 
+    /** With a line for each message that was deleted ([DELETED]), unless that was before version 0.9. */
     fun messages(limit: Int): List<Message> {
         val reactions = query("SELECT message,mine,emoji FROM reaction ORDER BY mine", row = ::reaction).groupBy { it.message }
-        return query("SELECT $columns FROM message WHERE gone=0 ORDER BY at DESC, rowid DESC LIMIT ?", limit, row = ::message)
-            .map { m -> reactions[m.id]?.let { m.copy(reactions = it) } ?: m }
+        val all = query("SELECT $columns FROM message WHERE gone IN (0,2) ORDER BY at DESC, rowid DESC LIMIT ?", limit, row = ::message)
+        val byId = all.associateBy { it.id }
+        return all.map { m ->
+            val about = m.reply?.let { id -> byId[id]?.takeIf { it.type != DELETED } ?: message(id) }
+            if (about == null && m.id !in reactions) m else m.copy(reactions = reactions[m.id].orEmpty(), quote = about)
+        }
     }
 
     fun photos(): List<Message> = query("SELECT $columns FROM message WHERE gone=0 AND photo IS NOT NULL ORDER BY at DESC, rowid DESC", row = ::message)
@@ -147,7 +161,7 @@ class Store(dir: File) {
 
     /** How many messages are newer than this one. */
     fun newerThan(id: String): Int =
-        query("SELECT COUNT(*) FROM message m, message x WHERE x.id=? AND m.gone=0 AND (m.at > x.at OR (m.at = x.at AND m.rowid > x.rowid))", id) { it.getInt(0) }.first()
+        query("SELECT COUNT(*) FROM message m, message x WHERE x.id=? AND m.gone IN (0,2) AND (m.at > x.at OR (m.at = x.at AND m.rowid > x.rowid))", id) { it.getInt(0) }.first()
 
     fun myReaction(message: String): String? = query("SELECT emoji FROM reaction WHERE message=? AND mine=1", message) { it.getString(0) }.firstOrNull()
 
@@ -186,7 +200,7 @@ class Store(dir: File) {
         db.execSQL("UPDATE message SET text=?, hidden=? WHERE id=?", arrayOf<Any>(text, hidden, id))
 
     fun erase(id: String) {
-        db.execSQL("UPDATE message SET gone=1, text='', photo=NULL, voice=NULL, doc=NULL, hidden=NULL, unread=0 WHERE id=?", arrayOf<Any>(id))
+        db.execSQL("UPDATE message SET gone=2, type='$DELETED', text='', reply=NULL, photo=NULL, voice=NULL, doc=NULL, hidden=NULL, unread=0 WHERE id=?", arrayOf<Any>(id))
         db.execSQL("DELETE FROM reaction WHERE message=?", arrayOf<Any>(id))
     }
 

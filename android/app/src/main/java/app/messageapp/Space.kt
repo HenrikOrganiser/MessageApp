@@ -288,24 +288,26 @@ class Space(private val app: App, val name: String) {
         SyncWorker.now(app)
     }
 
-    fun sendText(written: String, spans: List<Span> = emptyList()) {
+    fun sendText(written: String, spans: List<Span> = emptyList(), reply: String? = null) {
         val (text, parts) = Hidden.split(written, spans)
         val hidden = if (parts.isEmpty()) null else Core.sealHidden(cards, recovery, JSONArray(parts).toString())
         val id = Core.newID()
         val at = System.currentTimeMillis()
         store.tx {
-            val seq = enqueue("text", false, id, at) { put("text", text); if (hidden != null) put("hidden", hidden) }
-            store.insert(Message(id, true, device, seq, "text", text, at, Status.Waiting, null, false, false, hidden = hidden), null)
+            val seq = enqueue("text", false, id, at) { put("text", text); if (hidden != null) put("hidden", hidden); putOpt("reply", reply) }
+            store.insert(Message(id, true, device, seq, "text", text, at, Status.Waiting, null, false, false, hidden = hidden, reply = reply), null)
         }
         queued()
     }
 
-    fun sendPhotos(uris: List<Uri>, original: Boolean) {
+    fun sendPhotos(uris: List<Uri>, original: Boolean, reply: String? = null) {
+        var about = reply // only the first one is the reply
         preparing.update { it + uris.size }
         app.scope.launch(Dispatchers.IO) {
             for (uri in uris) {
                 try {
-                    sendPhoto(Photos.prepare(app, uri, original), original)
+                    sendPhoto(Photos.prepare(app, uri, original), original, about)
+                    about = null
                 } catch (e: Throwable) { // also running out of memory
                     Log.w("photo", "prepare failed: ${e.javaClass.simpleName}")
                     problems.tryEmit("A photo couldn't be read and wasn't sent.")
@@ -326,24 +328,26 @@ class Space(private val app: App, val name: String) {
         return JSONObject().put("id", id).put("size", plain.size).put("sha256", Core.shA256(plain))
     }
 
-    fun sendVoice(recording: ByteArray, ms: Long) {
+    fun sendVoice(recording: ByteArray, ms: Long, reply: String? = null) {
         val file = seal(recording)
         val voice = JSONObject().put("file", file).put("ms", ms).put("mime", "audio/mp4")
         val id = Core.newID()
         val at = System.currentTimeMillis()
         store.tx {
-            val seq = enqueue("voice", false, id, at, blobs = listOf(file.getString("id"))) { put("voice", voice) }
-            store.insert(Message(id, true, device, seq, "voice", "", at, Status.Waiting, null, false, false), null, voice.toString())
+            val seq = enqueue("voice", false, id, at, blobs = listOf(file.getString("id"))) { put("voice", voice).putOpt("reply", reply) }
+            store.insert(Message(id, true, device, seq, "voice", "", at, Status.Waiting, null, false, false, reply = reply), null, voice.toString())
         }
         queued()
     }
 
-    fun sendFiles(chosen: List<PickedFile>) {
+    fun sendFiles(chosen: List<PickedFile>, reply: String? = null) {
+        var about = reply
         preparing.update { it + chosen.size }
         app.scope.launch(Dispatchers.IO) {
             for (f in chosen) {
                 try {
-                    sendFile(Files.read(app, f.uri), f.name, f.mime)
+                    sendFile(Files.read(app, f.uri), f.name, f.mime, about)
+                    about = null
                 } catch (e: Files.Unsuitable) {
                     problems.tryEmit("${f.name} ${e.message}")
                 } catch (e: Throwable) { // also running out of memory
@@ -356,19 +360,19 @@ class Space(private val app: App, val name: String) {
         }
     }
 
-    fun sendFile(plain: ByteArray, name: String, mime: String) {
+    fun sendFile(plain: ByteArray, name: String, mime: String, reply: String? = null) {
         val file = seal(plain)
         val doc = JSONObject().put("file", file).put("name", name).put("mime", mime)
         val id = Core.newID()
         val at = System.currentTimeMillis()
         store.tx {
-            val seq = enqueue("file", false, id, at, blobs = listOf(file.getString("id"))) { put("doc", doc) }
-            store.insert(Message(id, true, device, seq, "file", "", at, Status.Waiting, null, false, false), null, null, doc.toString())
+            val seq = enqueue("file", false, id, at, blobs = listOf(file.getString("id"))) { put("doc", doc).putOpt("reply", reply) }
+            store.insert(Message(id, true, device, seq, "file", "", at, Status.Waiting, null, false, false, reply = reply), null, null, doc.toString())
         }
         queued()
     }
 
-    fun sendPhoto(p: Prepared, original: Boolean) {
+    fun sendPhoto(p: Prepared, original: Boolean, reply: String? = null) {
         val full = seal(p.full)
         val thumb = seal(p.thumb)
         val photo = JSONObject().put("full", full).put("thumb", thumb).put("w", p.width).put("h", p.height).put("mime", p.mime)
@@ -376,14 +380,14 @@ class Space(private val app: App, val name: String) {
         val id = Core.newID()
         val at = System.currentTimeMillis()
         store.tx {
-            val seq = enqueue("photo", false, id, at, blobs = listOf(thumb.getString("id"), full.getString("id"))) { put("photo", photo) }
-            store.insert(Message(id, true, device, seq, "photo", "", at, Status.Waiting, null, false, false), photo.toString())
+            val seq = enqueue("photo", false, id, at, blobs = listOf(thumb.getString("id"), full.getString("id"))) { put("photo", photo).putOpt("reply", reply) }
+            store.insert(Message(id, true, device, seq, "photo", "", at, Status.Waiting, null, false, false, reply = reply), photo.toString())
         }
         queued()
     }
 
     fun delete(m: Message) {
-        if (!m.mine) return
+        if (!m.mine || store.message(m.id) == null) return
         store.tx {
             enqueue("delete", true, deletes = listOf(m.id)) {
                 put("refs", JSONArray().put(JSONObject().put("id", m.id).put("device", m.device).put("seq", m.seq)))
@@ -392,6 +396,7 @@ class Space(private val app: App, val name: String) {
             // The files go once the server has the deletion, since the message itself may still be waiting.
             store["erase:${m.id}"] = m.files.joinToString(",").ifEmpty { null }
         }
+        Files.forget(app, m.id)
         queued()
     }
 
@@ -681,7 +686,7 @@ class Space(private val app: App, val name: String) {
                 val voice = m.optJSONObject("voice")
                 val doc = m.optJSONObject("doc")
                 store.insert(
-                    Message(id, false, from, seq, m.getString("type"), m.optString("text"), e.getLong("at"), Status.Delivered, null, false, true, hidden = m.optString("hidden").ifEmpty { null }),
+                    Message(id, false, from, seq, m.getString("type"), m.optString("text"), e.getLong("at"), Status.Delivered, null, false, true, hidden = m.optString("hidden").ifEmpty { null }, reply = m.optString("reply").ifEmpty { null }),
                     photo?.toString(), voice?.toString(), doc?.toString(),
                 )
                 delivered += id
@@ -713,6 +718,7 @@ class Space(private val app: App, val name: String) {
                 if (old != null && samePerson(old.device, from)) {
                     store.erase(old.id)
                     old.files.forEach { File(files, it).delete() }
+                    Files.forget(app, old.id)
                 }
                 if (samePerson(r.getString("device"), from)) store.explained(r.getString("device"), r.getLong("seq"))
             }

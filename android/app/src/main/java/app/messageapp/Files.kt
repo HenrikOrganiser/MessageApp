@@ -98,6 +98,9 @@ object Files {
             .putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(ComponentName(context, MainActivity::class.java)))
     }
 
+    /** Deletes the copies of a message that was deleted. */
+    fun forget(context: Context, id: String) { File(folder(context), id).deleteRecursively() }
+
     /** The other app may still be reading, so copies stay for a day. */
     fun tidy(context: Context) = folder(context).listFiles()?.filter { System.currentTimeMillis() - it.lastModified() > DAY }?.forEach { it.deleteRecursively() }
 

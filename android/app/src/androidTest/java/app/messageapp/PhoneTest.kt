@@ -229,6 +229,27 @@ class PhoneTest {
             assertEquals(0, b.search(listOf("åka")).size + a.search(listOf("åka")).size)
         } else assertTrue(a.cantHide()!!.contains("screen lock"))
 
+        // A reply quotes this phone's own copy, so nothing more shows if that was hidden.
+        b.sendText("yes", reply = hello.id)
+        waitFor("reply") { a.theirs().any { it.reply == hello.id } }
+        assertEquals("Hej å 👋", a.theirs().first { it.reply != null }.quote!!.inShort())
+        a.sendVoice(sound, 1000, sent.id)
+        waitFor("voice reply") { b.theirs().any { it.voice != null && it.quote?.id == sent.id } }
+        a.messages(50).firstOrNull { it.hidden != null }?.let { covered ->
+            b.sendText("about that", reply = covered.id)
+            waitFor("reply to hidden text") { a.theirs().any { it.reply == covered.id } }
+            assertTrue(a.theirs().first { it.reply == covered.id }.quote!!.inShort().contains(Hidden.DOTS))
+        }
+        // Deleting what a reply is about takes it out of the quote too.
+        a.delete(a.mine().first { it.id == hello.id })
+        waitFor("quote gone") { b.theirs().first { it.id == hello.id }.type == DELETED }
+        for (s in listOf(a, b)) {
+            val left = s.messages(50)
+            assertEquals(null, left.first { it.reply == hello.id }.quote)
+            assertEquals("", left.first { it.id == hello.id }.text)
+            assertEquals(0, s.search(listOf("hej")).size)
+        }
+
         // The place is removed from photos taken in the app, and the rest is left alone.
         val shot = Camera.newFile(app).also { it.writeBytes(file) }
         assertTrue(android.media.ExifInterface(shot.path).getAttribute("GPSLatitude") != null)
@@ -258,7 +279,7 @@ class PhoneTest {
 
         // Deleting takes it from both phones, and leaves no "missing message".
         b.delete(b.mine().first { it.id == got.id })
-        waitFor("deleted") { a.theirs().none { it.id == got.id } }
+        waitFor("deleted") { a.theirs().first { it.id == got.id }.let { it.type == DELETED && it.photo == null } }
         assertEquals(0, a.missing())
         waitFor("queue empty") { a.waiting() + b.waiting() == 0 }
 

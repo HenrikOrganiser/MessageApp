@@ -484,7 +484,13 @@ func (p *Partner) answer(c *client.Client, got []*core.Message) bool {
 		}
 		return p.sendText(fmt.Sprintf("Your hidden text arrived and I could open it: %d characters. I won't repeat it here.", n)) == nil
 	}
+	if last.Reply != "" {
+		return p.send(core.Message{Type: "text", Text: "I can see which message you replied to.", Reply: last.ID}, client.Outgoing{}) == nil
+	}
 	words := strings.ToLower(last.Text)
+	if strings.Contains(words, "reply") {
+		return p.send(core.Message{Type: "text", Text: "This is a reply to your message. Tap the quote to go to it.", Reply: last.ID}, client.Outgoing{}) == nil
+	}
 	if strings.Contains(words, "hidden") {
 		return p.sendHidden("The made-up door code is "+core.HiddenMark+". Tap the dots to see it.", fmt.Sprintf("%04d", rand.IntN(10000))) == nil
 	}
@@ -520,6 +526,7 @@ var replies = []string{
 	"That arrived safely. Try sending me a photo, with and without \"Original\".",
 	"Here's a thought: switch on \"Pretend the Pi is off\" in the settings, send me something, then switch it off again.",
 	"Press and hold this message to react to it. Write \"react\" and I'll react to yours.",
+	"Swipe this message to the right to reply to it. Write \"reply\" and I'll reply to yours.",
 	"Try a voice message: tap the microphone. Write \"voice\" and I'll send you a little tune.",
 	"Send me any file with the paperclip. Write \"PDF\" or \"file\" and I'll send you one.",
 	"Write \"hidden\" and I'll send you hidden text to open with your fingerprint.",

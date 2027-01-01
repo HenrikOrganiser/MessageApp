@@ -157,18 +157,34 @@ func TestWholeConversation(t *testing.T) {
 		}
 	}
 
+	// Replies, both ways.
+	ask := core.Message{ID: core.NewID(), Type: "text", Seq: 8, At: 8, Text: "please reply"}
+	me.Send(ask, client.Outgoing{})
+	r := next("text")
+	if r.Reply != ask.ID {
+		t.Fatal(r)
+	}
+	again := core.Message{ID: core.NewID(), Type: "text", Seq: 9, At: 9, Text: "photo", Reply: r.ID}
+	me.Send(again, client.Outgoing{})
+	if m := next("text"); m.Reply != again.ID {
+		t.Fatal(m)
+	}
+	if me.Send(core.Message{ID: core.NewID(), Type: "text", Seq: 10, At: 10, Reply: "../x"}, client.Outgoing{}) == nil {
+		t.Fatal("a reply to something that isn't a message was sent")
+	}
+
 	// Hidden text, both ways. The phone's key comes with its profile.
-	m8 := core.Message{ID: core.NewID(), Type: "text", Seq: 8, At: 8, Text: "hidden"}
+	m8 := core.Message{ID: core.NewID(), Type: "text", Seq: 10, At: 10, Text: "hidden"}
 	me.Send(m8, client.Outgoing{})
 	if m := next("text"); m.Hidden != "" || !strings.Contains(m.Text, "screen lock") {
 		t.Fatal(m)
 	}
 	key, _ := core.NewHiddenKey()
 	me.Card.Hidden, _ = core.HiddenRecipient(key)
-	if err := me.Send(core.Message{ID: core.NewID(), Type: "profile", Seq: 9, At: 9, Card: &me.Card}, client.Outgoing{Quiet: true}); err != nil {
+	if err := me.Send(core.Message{ID: core.NewID(), Type: "profile", Seq: 11, At: 11, Card: &me.Card}, client.Outgoing{Quiet: true}); err != nil {
 		t.Fatal(err)
 	}
-	me.Send(core.Message{ID: core.NewID(), Type: "text", Seq: 10, At: 10, Text: "hidden"}, client.Outgoing{})
+	me.Send(core.Message{ID: core.NewID(), Type: "text", Seq: 12, At: 12, Text: "hidden"}, client.Outgoing{})
 	m := next("text")
 	parts, err := core.OpenHidden(key, m.Hidden)
 	if err != nil || len(parts) != 8 || strings.Count(m.Text, core.HiddenMark) != 1 || strings.Contains(m.Text, parts[2:6]) {
@@ -182,7 +198,7 @@ func TestWholeConversation(t *testing.T) {
 	if one, _ := core.SealHidden(string(cards), s.Recovery, `["1"]`); len(one) != len(hidden) {
 		t.Fatal("the size tells how long the text is")
 	}
-	me.Send(core.Message{ID: core.NewID(), Type: "text", Seq: 11, At: 11, Text: "a" + core.HiddenMark + "b" + core.HiddenMark, Hidden: hidden}, client.Outgoing{})
+	me.Send(core.Message{ID: core.NewID(), Type: "text", Seq: 13, At: 13, Text: "a" + core.HiddenMark + "b" + core.HiddenMark, Hidden: hidden}, client.Outgoing{})
 	if m := next("text"); !strings.Contains(m.Text, "7 characters") {
 		t.Fatal(m.Text)
 	}

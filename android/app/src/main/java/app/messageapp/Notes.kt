@@ -21,6 +21,13 @@ class Release(val version: String, val date: LocalDate, notes: List<String>) {
  */
 object ChangeNotes {
     val all = listOf(
+        release("0.9", "2027-01-01",
+            "Swipe a message to the right to reply to it. The reply shows what it answers, and a tap on that takes you to the message. You can also press and hold the message and tap Reply.",
+            "Hidden text shows as dots in a reply too.",
+            "{Which message you reply to is sent with your message, encrypted like the rest.}",
+            "Deleting your own message now asks first. Press and hold the message and tap Delete for both of you.",
+            "{A deleted message is removed from both phones and from the Pi, with its photo or file. The phones keep a line that says Message deleted, and when it was sent.}",
+        ),
         release("0.8", "2026-12-31",
             "Tap a web link in a message to open it. Press and hold works as before.",
             "Links in hidden text stay hidden, and can't be tapped before the text has been opened.",
@@ -115,12 +122,13 @@ object DataNotes {
             "Nobody who made the app can see your messages or photos.",
         ),
         DataPlace("On the Pi",
-            "{Changed in 0.4} Messages, photos, voice messages, {files,} reactions and receipts, all encrypted before they leave the phone.",
+            "{Changed in 0.9} Messages, {which message a reply is about,} photos, voice messages, files, reactions and receipts, all encrypted before they leave the phone.",
             "{Changed in 0.3} The Pi can't read them. It can see which phone sent something, when, and how big it is, {which messages have been deleted, and which photos have been saved.}",
             "There is no backup in OneDrive yet.",
         ),
         DataPlace("On this phone",
             "An encrypted copy of the chat, and your choices in Settings. The phone's own backup doesn't include them.",
+            "{New in 0.9} When a message has been deleted, only a line that says so, and when it was sent, is kept.",
             "{New in 0.6} Hidden text has a key of its own, which only opens with your fingerprint or the phone's PIN.",
             "A photo you take in the app is kept in the app's private storage until you send or remove it. If you do neither, it is deleted after a day or more.",
             "{New in 0.3} A voice message you record is kept in the app's private storage until you send it or throw it away. If the app is stopped before that, it is deleted the next time the app starts.",

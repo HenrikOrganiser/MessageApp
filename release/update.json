@@ -1,7 +1,7 @@
 {
-  "versionCode": 8,
-  "versionName": "0.8",
-  "notes": "\u2022 Tap a web link in a message to open it. Press and hold works as before.\n\u2022 Links in hidden text stay hidden, and can't be tapped before the text has been opened.",
-  "file": "MessageApp-0.8.apk",
-  "sha256": "e2555b5846aba2bd5b0dbc8830212ad544d7179eba6bd3cbebd5aa38a2460f4e"
+  "versionCode": 9,
+  "versionName": "0.9",
+  "notes": "\u2022 Swipe a message to the right to reply to it. The reply shows what it answers, and a tap on that takes you to the message. You can also press and hold the message and tap Reply.\n\u2022 Hidden text shows as dots in a reply too.\n\u2022 Which message you reply to is sent with your message, encrypted like the rest.\n\u2022 Deleting your own message now asks first. Press and hold the message and tap Delete for both of you.\n\u2022 A deleted message is removed from both phones and from the Pi, with its photo or file. The phones keep a line that says Message deleted, and when it was sent.",
+  "file": "MessageApp-0.9.apk",
+  "sha256": "4f89bee448c6955537b8b1b367dcff67806f6250afd12c786e0e2cb47540041e"
 }

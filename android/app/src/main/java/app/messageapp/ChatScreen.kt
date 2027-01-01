@@ -14,7 +14,12 @@ import android.os.PersistableBundle
 import android.view.WindowManager
 import androidx.activity.compose.LocalActivity
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.material3.AlertDialog
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.input.TextFieldValue
 import android.graphics.Bitmap
 import android.net.Uri
@@ -175,6 +180,10 @@ fun ChatScreen(space: Space, tabs: @Composable () -> Unit, onCamera: () -> Unit,
     var covered by rememberSaveable(space.name, stateSaver = SpansSaver) { mutableStateOf(emptyList<Span>()) }
     /** Hidden text that has been opened, by message. It is forgotten when the chat is left. */
     val opened = remember(space) { mutableStateMapOf<String, List<String>>() }
+    var replyTo by rememberSaveable(space.name) { mutableStateOf<String?>(null) }
+    val answering = messages.firstOrNull { it.id == replyTo && it.type != DELETED }
+    val typing = remember { FocusRequester() }
+    var deleting by remember(space) { mutableStateOf<Message?>(null) }
     var hiding by remember(space) { mutableStateOf<Message?>(null) }
     val list = rememberLazyListState()
     val pick = rememberLauncherForActivityResult(PickMultipleVisualMedia(10)) { chosen -> space.picked.update { (it + chosen).distinct().take(10) } }
@@ -226,6 +235,8 @@ fun ChatScreen(space: Space, tabs: @Composable () -> Unit, onCamera: () -> Unit,
         val why = withContext(Dispatchers.IO) { space.cantHide() }
         if (why == null) work() else say(why)
     }
+    LaunchedEffect(replyTo) { if (replyTo != null) runCatching { typing.requestFocus() } }
+    deleting?.let { m -> DeleteDialog(m, { deleting = null }) { deleting = null; opened.remove(m.id); scope.launch(Dispatchers.IO) { space.delete(m) } } }
     hiding?.let { m -> HideDialog(m, { hiding = null }) { spans -> hiding = null; scope.launch(Dispatchers.IO) { space.hide(m, spans) } } }
     LaunchedEffect(messages, resumed, onChat) {
         if (!onChat) return@LaunchedEffect
@@ -340,7 +351,16 @@ fun ChatScreen(space: Space, tabs: @Composable () -> Unit, onCamera: () -> Unit,
                             Text(dayName(day(m.at)), Modifier.fillMaxWidth().padding(vertical = 12.dp), textAlign = TextAlign.Center, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         if (m.type == "problem") Note("A message arrived that couldn’t be checked, so it wasn’t opened.")
-                        else Bubble(space, m, opening == m.id, { viewing = m }, { give(m, it) }, { save(m) }, opened[m.id], { openHidden(m) }) { ifHideable { hiding = m } }
+                        else if (m.type == DELETED) Text(
+                            "Message deleted", Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp), textAlign = if (m.mine) TextAlign.End else TextAlign.Start,
+                            style = MaterialTheme.typography.bodySmall, fontStyle = FontStyle.Italic, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        else SwipeToReply({ replyTo = m.id }) {
+                            Bubble(
+                                space, m, opening == m.id, { viewing = m }, { give(m, it) }, { save(m) }, opened[m.id], { openHidden(m) },
+                                reply = { replyTo = m.id }, showQuoted = { goTo = m.reply }, delete = { deleting = m },
+                            ) { ifHideable { hiding = m } }
+                        }
                     }
                 }
                 if (messages.size == limit) item("more") {
@@ -350,17 +370,20 @@ fun ChatScreen(space: Space, tabs: @Composable () -> Unit, onCamera: () -> Unit,
                     Text("Say hello. Everything you send is locked on this phone before it is sent.", Modifier.fillMaxWidth().padding(32.dp), textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+            if (answering != null) ReplyBar(space, answering) { replyTo = null }
             if (picked.isNotEmpty()) Picked(picked, original, { original = it }) { uri -> space.picked.update { it - uri }; Camera.forget(context, uri) }
             if (pickedFiles.isNotEmpty()) PickedFiles(pickedFiles) { f -> space.pickedFiles.update { it - f } }
             recording?.let { r ->
                 RecordingBar(r, { space.recorder.discard() }) {
                     val taken = space.recorder.take()
+                    val about = answering?.id
+                    if (taken != null) replyTo = null
                     if (taken == null) Toast.makeText(context, "That was too short to send.", Toast.LENGTH_SHORT).show()
                     // Not tied to the screen, so leaving the chat doesn't stop it.
                     else App.of(context).scope.launch(Dispatchers.IO) {
                         val (file, ms) = taken
                         try {
-                            space.sendVoice(file.readBytes(), ms)
+                            space.sendVoice(file.readBytes(), ms, about)
                         } catch (_: Exception) {
                             space.problems.emit("The voice message couldn’t be sent.")
                         } finally {
@@ -384,7 +407,7 @@ fun ChatScreen(space: Space, tabs: @Composable () -> Unit, onCamera: () -> Unit,
                             covered = Hidden.edited(field.text, now.text, now.selection.end, covered)
                             field = now
                         }
-                    }, Modifier.weight(1f), visualTransformation = Cover(covered, MaterialTheme.colorScheme.secondaryContainer), placeholder = { Text("Message") }, maxLines = 6, shape = RoundedCornerShape(28.dp),
+                    }, Modifier.weight(1f).focusRequester(typing), visualTransformation = Cover(covered, MaterialTheme.colorScheme.secondaryContainer), placeholder = { Text("Message") }, maxLines = 6, shape = RoundedCornerShape(28.dp),
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                     trailingIcon = if (text.isNotBlank()) ({
                         IconButton({ ifHideable { covered = Hidden.toggle(field.text, field.selection.start, field.selection.end, covered) } }) {
@@ -404,14 +427,16 @@ fun ChatScreen(space: Space, tabs: @Composable () -> Unit, onCamera: () -> Unit,
                     val photos = picked
                     val full = original
                     val documents = pickedFiles
+                    val about = answering?.id // goes with the text, or else with the first photo or file
+                    replyTo = null
                     space.pickedFiles.value = emptyList()
                     field = TextFieldValue("")
                     covered = emptyList()
                     space.picked.value = emptyList()
                     original = false // back to reduced after each send
-                    if (photos.isNotEmpty()) space.sendPhotos(photos, full)
-                    if (documents.isNotEmpty()) space.sendFiles(documents)
-                    if (words.isNotEmpty()) scope.launch(Dispatchers.IO) { space.sendText(words, spans) }
+                    if (photos.isNotEmpty()) space.sendPhotos(photos, full, about.takeIf { words.isEmpty() })
+                    if (documents.isNotEmpty()) space.sendFiles(documents, about.takeIf { words.isEmpty() && photos.isEmpty() })
+                    if (words.isNotEmpty()) scope.launch(Dispatchers.IO) { space.sendText(words, spans, about) }
                 }, Modifier.size(56.dp)) { Icon(painterResource(R.drawable.ic_send), "Send") }
             }
         }
@@ -531,7 +556,7 @@ private fun DocRow(space: Space, d: Doc, busy: Boolean) = Column(Modifier.width(
 }
 
 @Composable
-private fun Bubble(space: Space, m: Message, opening: Boolean, view: () -> Unit, give: (Way) -> Unit, save: () -> Unit, parts: List<String>?, openHidden: () -> Unit, hide: () -> Unit) {
+private fun Bubble(space: Space, m: Message, opening: Boolean, view: () -> Unit, give: (Way) -> Unit, save: () -> Unit, parts: List<String>?, openHidden: () -> Unit, reply: () -> Unit, showQuoted: () -> Unit, delete: () -> Unit, hide: () -> Unit) {
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     var menu by remember { mutableStateOf(false) }
@@ -545,7 +570,13 @@ private fun Bubble(space: Space, m: Message, opening: Boolean, view: () -> Unit,
                 ),
                 bubbleShape(m.mine), if (m.mine) colours.primaryContainer else colours.surfaceContainerHigh,
             ) {
-                if (m.photo != null) Preview(space, m.photo) else if (m.voice != null) VoiceRow(space, m, m.voice) else if (m.doc != null) DocRow(space, m.doc, opening) else MessageText(m, parts, Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
+                Column {
+                    if (m.reply != null) {
+                        QuoteInBubble(space, m.quote, showQuoted)
+                        if (m.photo != null) Spacer(Modifier.height(8.dp))
+                    }
+                    if (m.photo != null) Preview(space, m.photo) else if (m.voice != null) VoiceRow(space, m, m.voice) else if (m.doc != null) DocRow(space, m.doc, opening) else MessageText(m, parts, Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
+                }
             }
             DropdownMenu(menu, { menu = false }) {
                 Row(Modifier.padding(horizontal = 8.dp)) {
@@ -561,6 +592,7 @@ private fun Bubble(space: Space, m: Message, opening: Boolean, view: () -> Unit,
                         ) { Text(emoji, style = MaterialTheme.typography.titleLarge) }
                     }
                 }
+                DropdownMenuItem({ Text("Reply") }, { menu = false; reply() })
                 if (m.doc != null) DropdownMenuItem({ Text("Open in another app") }, { menu = false; give(Way.Open) })
                 if (m.files.isNotEmpty()) {
                     SaveChoices(m, { menu = false; save() }) { menu = false; give(it) }
@@ -575,10 +607,7 @@ private fun Bubble(space: Space, m: Message, opening: Boolean, view: () -> Unit,
                         if (m.hidden != null && parts != null) description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
                     })) }
                 })
-                if (m.mine) DropdownMenuItem({ Text("Delete for both of you") }, {
-                    menu = false
-                    scope.launch(Dispatchers.IO) { space.delete(m) }
-                })
+                if (m.mine) DropdownMenuItem({ Text("Delete for both of you") }, { menu = false; delete() })
             }
         }
         if (m.reactions.isNotEmpty()) Surface(Modifier.padding(top = 2.dp), CircleShape, colours.secondaryContainer) {
@@ -600,6 +629,18 @@ private fun Bubble(space: Space, m: Message, opening: Boolean, view: () -> Unit,
         }
     }
 }
+
+@Composable
+private fun DeleteDialog(m: Message, close: () -> Unit, delete: () -> Unit) = AlertDialog(
+    close,
+    title = { Text("Delete this message?") },
+    text = {
+        val what = if (m.photo != null) "The photo" else if (m.doc != null) "The file" else if (m.voice != null) "The voice message" else "The message"
+        Text("$what is deleted from both phones and from the Pi. This can’t be undone." + if (m.files.isNotEmpty()) " Copies that either of you has saved or shared stay where they are." else "")
+    },
+    confirmButton = { TextButton(delete) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
+    dismissButton = { TextButton(close) { Text("Cancel") } },
+)
 
 private fun bubbleShape(mine: Boolean) = RoundedCornerShape(18.dp, 18.dp, if (mine) 4.dp else 18.dp, if (mine) 18.dp else 4.dp)
 

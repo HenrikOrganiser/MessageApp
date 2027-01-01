@@ -34,6 +34,7 @@ type Message struct {
 	Text   string   `json:"text,omitempty"`
 	Hidden string   `json:"hidden,omitempty"` // text: what stands behind each HiddenMark
 	Spans  []Span   `json:"spans,omitempty"`  // hide: the parts to hide in a message that was sent before
+	Reply  string   `json:"reply,omitempty"`  // the message this one answers
 	Photo  *Photo   `json:"photo,omitempty"`
 	Voice  *Voice   `json:"voice,omitempty"`
 	Doc    *Doc     `json:"doc,omitempty"`
@@ -135,6 +136,9 @@ func (m *Message) check() error {
 		return errors.New("this message needs a newer version of the app")
 	}
 	if !ValidID(m.ID) || !ValidID(m.Chat) || !ValidID(m.Device) || m.Seq < 1 {
+		return errors.New("the message is not valid")
+	}
+	if m.Reply != "" && !ValidID(m.Reply) {
 		return errors.New("the message is not valid")
 	}
 	for _, id := range m.IDs {

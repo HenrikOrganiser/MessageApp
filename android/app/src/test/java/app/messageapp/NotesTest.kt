@@ -41,7 +41,7 @@ class NotesTest {
     }
 
     @Test fun everythingInAMessage() = assertEquals(
-        "at card chat device doc emoji file full h hidden id ids message mime ms name original photo refs seq sha256 sig size spans state text thumb type v voice w",
+        "at card chat device doc emoji file full h hidden id ids message mime ms name original photo refs reply seq sha256 sig size spans state text thumb type v voice w",
         find("json:\"([a-z0-9]+)", File("../../core/message.go").readText()),
     )
 
