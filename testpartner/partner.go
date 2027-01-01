@@ -36,8 +36,9 @@ type state struct {
 	Cursor   uint64    `json:"cursor"`
 	Seq      int64     `json:"seq"`
 	Count    int       `json:"count"`
-	Hidden   string    `json:"hidden"` // the key for hidden text
-	Told     bool      `json:"told"`   // the phone has been sent its public half
+	Hidden   string    `json:"hidden"`             // the key for hidden text
+	Told     bool      `json:"told"`               // the phone has been sent its public half
+	Arriving bool      `json:"arriving,omitempty"` // on a new phone, waiting for the history
 }
 
 // Partner is the pretend partner together with the pretend Pi.
@@ -344,13 +345,19 @@ func (p *Partner) run() {
 			}
 			continue
 		}
-		if !p.tell() {
+		if !p.arriving() && !p.tell() {
 			if !p.sleep(time.Second) {
 				return
 			}
 			continue
 		}
 		c := p.client()
+		if p.arriving() {
+			if !p.arrive(c) && !p.sleep(time.Second) {
+				return
+			}
+			continue
+		}
 		events, next, err := c.Events(cursor, 20)
 		if err != nil {
 			if !p.sleep(time.Second) {

@@ -142,14 +142,14 @@ class HiddenLock(private val context: Context, space: String) {
     }
 
     /** Asks for the fingerprint or PIN. Null if the person changed their mind. */
-    suspend fun unlock(activity: Activity, locked: String): String? {
+    suspend fun unlock(activity: Activity, locked: String, title: String = "Open hidden text"): String? {
         val cipher = try { cipher() } catch (_: KeyPermanentlyInvalidatedException) {
             throw IOException("This text can’t be opened on this phone any more, because its screen lock was removed.")
         }
         return suspendCancellableCoroutine { done ->
             val signal = CancellationSignal()
             done.invokeOnCancellation { signal.cancel() }
-            BiometricPrompt.Builder(activity).setTitle("Open hidden text").setAllowedAuthenticators(BIOMETRIC_STRONG or DEVICE_CREDENTIAL).build()
+            BiometricPrompt.Builder(activity).setTitle(title).setAllowedAuthenticators(BIOMETRIC_STRONG or DEVICE_CREDENTIAL).build()
                 .authenticate(BiometricPrompt.CryptoObject(cipher), signal, activity.mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
                     override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                         if (!done.isActive) return

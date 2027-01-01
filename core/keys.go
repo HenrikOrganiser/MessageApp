@@ -36,7 +36,8 @@ type Card struct {
 	Name   string `json:"n"`
 	Age    string `json:"a"`
 	Sign   string `json:"s"`
-	Hidden string `json:"h,omitempty"` // the public half of the key for hidden text
+	Hidden string `json:"h,omitempty"`   // the public half of the key for hidden text
+	Out    int64  `json:"out,omitempty"` // when the device was shut out. Only kept to check what it sent before
 }
 
 func parseIdentity(s string) (*age.X25519Identity, ed25519.PrivateKey, error) {

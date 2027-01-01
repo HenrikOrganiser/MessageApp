@@ -37,7 +37,7 @@ A person may have several devices. The server and the message format already all
 
 ## Not built yet
 
-Backup and restore, replacing a lost phone, videos, and use from a computer.
+Backup and restore, getting the chat back if both phones are lost, videos, and use from a computer.
 
 ## Building
 

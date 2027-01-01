@@ -34,14 +34,14 @@ class NotesTest {
     @Test fun everythingSavedOnThePhone() {
         assertEquals("app", find("getSharedPreferences\\(\"([^\"]+)\""))
         assertEquals("appLock notificationsAnswered test textWhenLocked update updateCheck updateLater", find("\\.put(?:Boolean|Long|Int|String)\\(\"([^\"]+)\""))
-        assertEquals("card cards chat code cursor erase hidden identity phase push recovery sha url", find("store\\[\"([a-z]+)[:\"]"))
-        assertEquals("kv message missing outbox reaction seen", find("CREATE TABLE ([a-z]+)"))
+        assertEquals("card cards chat code cursor erase gave hidden history identity joinedAt leaving owe phase push recovery sha shutOut silent url", find("store\\[\"([a-zA-Z]+)[:\"]"))
+        assertEquals("closed kv message missing old outbox reaction seen", find("CREATE TABLE ([a-z]+)"))
         assertEquals("chats", find("filesDir, \"([a-z]+)"))
         assertEquals("camera open update voice", find("cacheDir, \"([a-z]+)"))
     }
 
     @Test fun everythingInAMessage() = assertEquals(
-        "at card chat device doc emoji file full h hidden id ids message mime ms name original photo refs reply seq sha256 sig size spans state text thumb type v voice w",
+        "at card chat device doc emoji file full h hidden id ids message mime ms name original out photo refs reply seq sha256 sig size spans state text thumb to type v voice w",
         find("json:\"([a-z0-9]+)", File("../../core/message.go").readText()),
     )
 

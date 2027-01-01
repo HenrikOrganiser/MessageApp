@@ -21,6 +21,13 @@ class Release(val version: String, val date: LocalDate, notes: List<String>) {
  */
 object ChangeNotes {
     val all = listOf(
+        release("0.13", "2027-01-01",
+            "Move to a new phone: Settings, under Your chat. The new phone scans one code from the old one, and gets the whole chat with photos, files, reactions and hidden text. Nothing old shows up as new, and lines that say “Message deleted” don’t come along.",
+            "If a phone was lost and is shut out, the same person can join again on a new phone with a code from the other person's phone, and gets the whole chat too.",
+            "Messages that wait on the old phone are sent first. The old phone is shut out when the new one has everything.",
+            "{The phone that helps passes on a key for each old message and file, encrypted for the new phone only. That list is removed from the Pi when the new phone has used it. No phone gives away its own keys.}",
+            "Try it with the test partner: shut out its phone at the bottom of Settings, and then connect its new one.",
+        ),
         release("0.12", "2027-01-01",
             "Shut out the other person's phone if it is lost or stolen: Settings, under Your chat. The app asks for your fingerprint or PIN first. It can't be undone, and a new phone can't be connected until a later version.",
             "{The phone that is shut out can't send or fetch anything more, and new messages are not encrypted for it. The Pi keeps a note of when it was shut out. What is already on that phone stays there.}",
@@ -142,6 +149,7 @@ object DataNotes {
         DataPlace("On the Pi",
             "{Changed in 0.9} Messages, {which message a reply is about,} photos, voice messages, files, reactions and receipts, all encrypted before they leave the phone.",
             "{Changed in 0.3} The Pi can't read them. It can see which phone sent something, when, and how big it is, {which messages have been deleted, and which photos have been saved.}",
+            "{New in 0.13} While someone changes phones, a list of keys to the old messages, which only the new phone can open. It is removed when the new phone has used it.",
             "{New in 0.12} Which phones belong to the chat, and when one was shut out. A phone that is shut out can't fetch anything more, but keeps what it already has.",
             "There is no backup in OneDrive yet.",
         ),
@@ -149,6 +157,7 @@ object DataNotes {
             "{Changed in 0.11} An encrypted copy of the chat, your choices in Settings, {and whether you answered Later to an update or Not now to notifications.} The phone's own backup doesn't include them.",
             "{New in 0.9} When a message has been deleted, only a line that says so, and when it was sent, is kept.",
             "{New in 0.6} Hidden text has a key of its own, which only opens with your fingerprint or the phone's PIN.",
+            "{New in 0.13} If this phone took over from another one, the keys to the messages and files from before that, in the same encrypted storage as the chat.",
             "A photo you take in the app is kept in the app's private storage until you send or remove it. If you do neither, it is deleted after a day or more.",
             "{New in 0.3} A voice message you record is kept in the app's private storage until you send it or throw it away. If the app is stopped before that, it is deleted the next time the app starts.",
             "{New in 0.4} When you open something in another app, share it or save it to OneDrive, a copy that isn't encrypted is kept in the app's private storage. It is deleted after a day or more. PDFs opened in the app leave no copy.",

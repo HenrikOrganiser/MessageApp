@@ -1,7 +1,7 @@
 {
-  "versionCode": 12,
-  "versionName": "0.12",
-  "notes": "\u2022 Shut out the other person's phone if it is lost or stolen: Settings, under Your chat. The app asks for your fingerprint or PIN first. It can't be undone, and a new phone can't be connected until a later version.\n\u2022 The phone that is shut out can't send or fetch anything more, and new messages are not encrypted for it. The Pi keeps a note of when it was shut out. What is already on that phone stays there.\n\u2022 Try it with the test partner at the bottom of Settings. Switch the test partner off and on to start again.\n\u2022 The top of the chat is lower, so more of the messages fit.",
-  "file": "MessageApp-0.12.apk",
-  "sha256": "e30bf7f53cab813c036d2dcca20203c2530c3f6fd0e39be6ddd0216beeb14897"
+  "versionCode": 13,
+  "versionName": "0.13",
+  "notes": "\u2022 Move to a new phone: Settings, under Your chat. The new phone scans one code from the old one, and gets the whole chat with photos, files, reactions and hidden text. Nothing old shows up as new, and lines that say \u201cMessage deleted\u201d don\u2019t come along.\n\u2022 If a phone was lost and is shut out, the same person can join again on a new phone with a code from the other person's phone, and gets the whole chat too.\n\u2022 Messages that wait on the old phone are sent first. The old phone is shut out when the new one has everything.\n\u2022 The phone that helps passes on a key for each old message and file, encrypted for the new phone only. That list is removed from the Pi when the new phone has used it. No phone gives away its own keys.\n\u2022 Try it with the test partner: shut out its phone at the bottom of Settings, and then connect its new one.",
+  "file": "MessageApp-0.13.apk",
+  "sha256": "d9a6997708e2bd1520188ac88dd26c1cbbc31fdeabb169b9bd7193e66f4c6ba8"
 }

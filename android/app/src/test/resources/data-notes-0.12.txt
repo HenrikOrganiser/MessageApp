@@ -1,0 +1,20 @@
+Almost everything is on the Pi at home, encrypted. Only the phones in the chat and your paper recovery key can open it.
+Nobody who made the app can see your messages or photos.
+Messages, which message a reply is about, photos, voice messages, files, reactions and receipts, all encrypted before they leave the phone.
+The Pi can't read them. It can see which phone sent something, when, and how big it is, which messages have been deleted, and which photos have been saved.
+Which phones belong to the chat, and when one was shut out. A phone that is shut out can't fetch anything more, but keeps what it already has.
+There is no backup in OneDrive yet.
+An encrypted copy of the chat, your choices in Settings, and whether you answered Later to an update or Not now to notifications. The phone's own backup doesn't include them.
+When a message has been deleted, only a line that says so, and when it was sent, is kept.
+Hidden text has a key of its own, which only opens with your fingerprint or the phone's PIN.
+A photo you take in the app is kept in the app's private storage until you send or remove it. If you do neither, it is deleted after a day or more.
+A voice message you record is kept in the app's private storage until you send it or throw it away. If the app is stopped before that, it is deleted the next time the app starts.
+When you open something in another app, share it or save it to OneDrive, a copy that isn't encrypted is kept in the app's private storage. It is deleted after a day or more. PDFs opened in the app leave no copy.
+Voice messages and files you save go to Downloads as ordinary files that aren't encrypted.
+What you save to OneDrive or share is no longer encrypted by this app. The app you choose decides where it is stored.
+Photos you save go to your gallery as ordinary photos that aren't encrypted. If your gallery is backed up, they are too.
+Android keeps a picture of the app for the list of recent apps, unless Lock this app is on.
+Android keeps the chat's name on this phone, to show it in the share menu.
+The test partner's chat is only on this phone. It is deleted when you switch it off.
+Google can wake the phone with an empty signal, if that was chosen when the Pi was set up. Google then sees when the phone is woken, but no names and no content.
+The app looks for new versions on GitHub, at most twice a day and when you tap Check for updates. GitHub sees your internet address, as every website does, but nothing about you or the chat.

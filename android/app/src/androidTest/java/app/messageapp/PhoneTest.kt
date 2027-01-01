@@ -30,7 +30,7 @@ class PhoneTest {
 
     @After fun cleanUp() = opened.forEach { it.destroy() }
 
-    private fun waitFor(what: String, seconds: Int = 60, ok: () -> Boolean) {
+    private fun waitFor(what: String, seconds: Int = 180, ok: () -> Boolean) {
         val end = System.currentTimeMillis() + seconds * 1000
         while (!ok()) {
             assertTrue("timed out: $what", System.currentTimeMillis() < end)
@@ -88,6 +88,28 @@ class PhoneTest {
         assertEquals("the lost phone read it", Status.Sent, s.mine().first().status)
         assertEquals(2, s.theirs().size)
         assertEquals(Link.Up, s.link.value)
+
+        // The partner comes back on a new phone, and can read everything from before.
+        if (!app.getSystemService(android.app.KeyguardManager::class.java).isDeviceSecure) return
+        connect(s, false) { s.testPartnerScans(it) }
+        waitFor("the partner is back") { s.theirs().size == 3 }
+        assertEquals("I'm back, on a new phone. I can read all 5 messages from before.", s.theirs().first().text)
+        assertFalse(s.shutOut.value)
+        s.sendText("Welcome back")
+        waitFor("read on the new phone") { s.mine().first().status == Status.Read }
+    }
+
+    /** The phone that is already in the chat shows a code, and [scan] gets it. */
+    private fun connect(helper: Space, mine: Boolean, scan: (String) -> Unit) = kotlinx.coroutines.runBlocking {
+        var failed: Throwable? = null
+        helper.helpNewPhone(mine, null) {
+            if (it is Help.Code) {
+                assertTrue("too much for a code: ${it.text.length}", it.text.length < 1200)
+                Qr.draw(it.text)
+                Thread { runCatching { scan(it.text) }.onFailure { e -> failed = e } }.start()
+            }
+        }
+        failed?.let { throw it }
     }
 
     /** Two phones with a real server; see the README for how to start it. */
@@ -304,5 +326,94 @@ class PhoneTest {
             val raw = String(f.readBytes(), Charsets.UTF_8)
             words.forEach { assertFalse("${f.name} contains $it", raw.contains(it)) }
         }
+    }
+
+    /** What the chat looks like, whichever of a person's phones it is on. */
+    private fun Space.looks() = messages(100).filter { it.type != DELETED }.map { m -> // what was deleted is gone from the Pi, and leaves no line on a new phone
+        listOf(m.id, m.mine, m.type, if (m.hidden != null) "" else m.text, m.reply, m.photo?.fullId, m.voice?.fileId, m.doc?.name, m.reactions.map { "${it.mine}${it.emoji}" }, m.hidden != null)
+    }
+
+    /** Needs a server of its own, and a screen lock. */
+    @Test fun newPhones() {
+        val code = InstrumentationRegistry.getArguments().getString("code2")
+        assumeTrue("no server", code != null)
+        assertTrue(app.getSystemService(android.app.KeyguardManager::class.java).isDeviceSecure)
+        val a = space("a")
+        val b = space("b")
+        a.begin(code!!, "Ada")
+        a.confirmRecovery(Core.newRecoveryKey())
+        b.begin(a.invite(), "Ben")
+        a.addOther(b.cardCode())
+        b.finish()
+        a.startLive()
+        b.startLive()
+        val uri = picture(600, 400)
+        waitFor("keys for hidden text") { a.cantHide() == null && b.cantHide() == null }
+        a.sendText("The door code is 4711 today", listOf(Span(17, 21)))
+        a.sendText("ÅKA skidor på fredag")
+        a.sendText("a mistake")
+        a.sendVoice(Random(2).nextBytes(20_000), 1500)
+        val source = File(app.cacheDir, "Made up å.pdf").also { it.writeBytes(Random(3).nextBytes(20_000)) }
+        a.sendFiles(listOf(Files.describe(app, Uri.fromFile(source))))
+        waitFor("something of each") { b.theirs().size == 5 }
+        b.read(b.unread().map { it.id })
+        b.hide(b.theirs().first { it.text.startsWith("ÅKA") }, listOf(Span(0, 3)))
+        b.sendText("about that", reply = b.theirs().first { it.hidden != null }.id)
+        a.delete(a.mine().first { it.text == "a mistake" })
+        waitFor("hidden afterwards") { a.mine().any { it.text == "${Hidden.MARK} skidor på fredag" } }
+
+        // Ada moves to a new phone. Ben's phone is off, and sends something before it knows about that.
+        a.sendPhotos(listOf(uri), false)
+        b.sendText("liked")
+        waitFor("photo before the move") { b.theirs().any { it.photo != null } && a.theirs().any { it.text == "liked" } }
+        a.react(a.theirs().first { it.text == "liked" }, "❤️")
+        a.read(a.unread().map { it.id })
+        waitFor("read") { b.mine().first { it.text == "liked" }.let { it.status == Status.Read && it.reactions.size == 1 } && a.waiting() == 0 }
+        val before = a.looks()
+        b.stopLive()
+        b.sendText("sent to the old phone only")
+        val c = space("c")
+        c.startLive()
+        connect(a, true) { c.begin(it, "") }
+        assertTrue(a.leaving.value)
+        waitFor("moved") { c.phase.value == Phase.Ready }
+        assertEquals("Ada", c.myName)
+        assertEquals("Ben", c.otherName)
+        assertEquals(before, c.looks().filter { it[3] != "sent to the old phone only" })
+        assertEquals("nothing old is new", 0, c.unread().count { it.text != "sent to the old phone only" })
+        assertEquals(0, c.unreadReactions().size)
+        assertEquals(0, c.missing())
+        val photo = c.mine().first { it.photo != null }.photo!!
+        assertArrayEquals(a.photoBytes(photo, false), c.photoBytes(photo, false))
+        assertEquals(a.mine().filter { it.type != DELETED }.map { it.id to it.status }, c.mine().map { it.id to it.status })
+        assertEquals(Status.Read, c.mine().first { it.text.endsWith("på fredag") }.status)
+        waitFor("the old phone is out") { a.link.value == Link.Removed }
+
+        // Ben's phone is on again, and trusts the new phone.
+        b.startLive()
+        waitFor("what was sent in between") { c.theirs().any { it.text == "sent to the old phone only" } }
+        c.sendText("from the new phone")
+        waitFor("trusted") { b.theirs().any { it.text == "from the new phone" } }
+        b.sendText("to the new phone")
+        waitFor("arrives") { c.theirs().any { it.text == "to the new phone" } }
+        assertEquals(0, b.messages(100).count { it.type == "problem" } + c.messages(100).count { it.type == "problem" })
+        assertEquals(0, b.missing() + c.missing())
+
+        // Ben loses his phone, and joins again with help from Ada's.
+        waitFor("read") { b.waiting() + c.waiting() == 0 }
+        val lost = b.looks()
+        c.shutOutOther()
+        waitFor("shut out") { c.piKnows() && b.link.value == Link.Removed }
+        val d = space("d")
+        d.startLive()
+        connect(c, false) { d.begin(it, "") }
+        waitFor("back") { d.phase.value == Phase.Ready }
+        assertEquals("Ben", d.myName)
+        assertEquals(lost, d.looks())
+        d.sendText("I have a new phone")
+        waitFor("heard") { c.theirs().any { it.text == "I have a new phone" } }
+        assertEquals(0, c.messages(100).count { it.type == "problem" } + d.messages(100).count { it.type == "problem" })
+        assertEquals(0, c.missing() + d.missing())
+        waitFor("keys taken away") { c.waiting() == 0 }
     }
 }

@@ -20,6 +20,16 @@ type Setup struct {
 	Chat     string          `json:"h,omitempty"`
 	Recovery string          `json:"r,omitempty"`
 	Cards    []Card          `json:"k,omitempty"`
+
+	// A code for a new phone of someone who is already in the chat.
+	Secret string `json:"s,omitempty"` // never sent to the server, see SealHello
+	Who    *Who   `json:"w,omitempty"`
+}
+
+// Who is the person a new phone is for.
+type Who struct {
+	Person string `json:"p"`
+	Name   string `json:"n"`
 }
 
 const setupPrefix = "MSGAPP1:"
@@ -57,6 +67,9 @@ func DecodeSetup(text string) (string, error) {
 		if err := c.check(); err != nil {
 			return "", errors.New("The code isn't valid.")
 		}
+	}
+	if s.Who != nil && (!ValidID(s.Who.Person) || s.Who.Name == "" || !ValidID(s.Secret) || len(s.Cards) != 1 || s.Chat == "" || s.Code == "" || s.URL == "") {
+		return "", errors.New("The code isn't valid.")
 	}
 	if s.Chat != "" && !ValidID(s.Chat) {
 		return "", errors.New("The code isn't valid.")

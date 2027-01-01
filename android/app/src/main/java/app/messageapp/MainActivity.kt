@@ -226,7 +226,7 @@ private fun Home(app: App, wanted: String?, camera: (Space) -> Unit, opened: () 
 
     val incoming by app.incoming.collectAsState()
     incoming?.let { shared ->
-        val ready = listOfNotNull(app.main.takeIf { mainPhase == Phase.Ready }, test).filter { !it.shutOut.value }
+        val ready = listOfNotNull(app.main.takeIf { mainPhase == Phase.Ready }, test).filter { !it.shutOut.value && !it.leaving.value }
         val context = LocalContext.current
         fun give(to: Space) {
             app.incoming.value = null

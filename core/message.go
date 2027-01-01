@@ -22,7 +22,7 @@ const signContext = "messageapp/v1/message\n"
 
 // Message is the signed content of one message, receipt or other event.
 // Which fields are used depends on Type: text, photo, voice, file,
-// reaction, receipt, delete, hide, saved or profile.
+// reaction, receipt, delete, hide, saved, profile, phones, history or ask.
 type Message struct {
 	V      int      `json:"v"`
 	Chat   string   `json:"chat"`
@@ -42,7 +42,10 @@ type Message struct {
 	Refs   []Ref    `json:"refs,omitempty"`  // delete: the messages to remove
 	State  string   `json:"state,omitempty"` // receipt: delivered or read
 	Emoji  string   `json:"emoji,omitempty"` // reaction: empty takes it back
-	Card   *Card    `json:"card,omitempty"`  // profile: lets a restore show names and check signatures
+	Card   *Card    `json:"card,omitempty"`  // profile: lets a restore show names and check signatures. phones: a new phone of the sender's
+	Out    []string `json:"out,omitempty"`   // phones: old phones of the sender's that are no longer used
+	To     string   `json:"to,omitempty"`    // history and ask: the phone it is for
+	File   *File    `json:"file,omitempty"`  // history: the keys, see HistoryMaker
 }
 
 // Ref points at a deleted message. Its running number lets the receiver see
@@ -183,6 +186,26 @@ func (m *Message) check() error {
 		if m.Card == nil || m.Card.Device != m.Device {
 			return errors.New("the message is not valid")
 		}
+	case "phones":
+		if m.Card == nil && len(m.Out) == 0 {
+			return errors.New("the message is not valid")
+		}
+		if m.Card != nil && m.Card.check() != nil {
+			return errors.New("the message is not valid")
+		}
+		for _, d := range m.Out {
+			if !ValidID(d) {
+				return errors.New("the message is not valid")
+			}
+		}
+	case "history":
+		if !ValidID(m.To) || m.File == nil || !m.File.valid() {
+			return errors.New("the message is not valid")
+		}
+	case "ask":
+		if !ValidID(m.To) || len(m.IDs) == 0 || len(m.IDs) > 1000 {
+			return errors.New("the message is not valid")
+		}
 	case "photo":
 		if m.Photo == nil {
 			return errors.New("the message is not valid")
@@ -237,6 +260,10 @@ func OpenMessage(identityJSON, cardsJSON, chat, wantID, wantDevice string, data 
 	if err != nil {
 		return "", err
 	}
+	return openMessage(a, cardsJSON, chat, wantID, wantDevice, data)
+}
+
+func openMessage(a age.Identity, cardsJSON, chat, wantID, wantDevice string, data []byte) (string, error) {
 	plain, err := decrypt(a, data)
 	if err != nil {
 		return "", err
@@ -300,6 +327,10 @@ func OpenFile(identityJSON string, data []byte, wantSHA256 string) ([]byte, erro
 	if err != nil {
 		return nil, err
 	}
+	return openFile(a, data, wantSHA256)
+}
+
+func openFile(a age.Identity, data []byte, wantSHA256 string) ([]byte, error) {
 	plain, err := decrypt(a, data)
 	if err != nil {
 		return nil, err

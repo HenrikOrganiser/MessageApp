@@ -35,6 +35,8 @@ type device struct {
 	Push      string `json:"push,omitempty"`
 	JoinedAt  int64  `json:"joinedAt"`
 	RemovedAt int64  `json:"removedAt,omitempty"`
+	Hello     []byte `json:"hello,omitempty"`  // a new phone's card, encrypted for the phone that invited it
+	Cursor    uint64 `json:"cursor,omitempty"` // the last event when it joined
 }
 
 type eventRow struct {
@@ -202,6 +204,7 @@ func (s *store) join(hash string, d *device, now time.Time) (ok bool, err error)
 		}
 		if found {
 			ok = have.RemovedAt == 0 && have.Person == d.Person
+			*d = have
 			return nil
 		}
 		var expires int64
@@ -216,6 +219,7 @@ func (s *store) join(hash string, d *device, now time.Time) (ok bool, err error)
 			return nil
 		}
 		ok = true
+		d.Cursor = tx.Bucket(bEvents).Sequence()
 		return put(tx.Bucket(bDevices), []byte(d.ID), d)
 	})
 	return ok && err == nil, err
@@ -490,4 +494,86 @@ func (s *store) events(after uint64, limit, maxBytes int) (out []eventOut, next 
 		return nil
 	})
 	return
+}
+
+// headers returns the locks of events after a cursor, and of their files.
+func (s *store) headers(after uint64, limit int) (out []core.Header, next uint64, more bool, err error) {
+	next = after
+	var rows []eventRow
+	err = s.db.View(func(tx *bolt.Tx) error {
+		c := tx.Bucket(bEvents).Cursor()
+		for k, v := c.Seek(cursorKey(after + 1)); k != nil; k, v = c.Next() {
+			if len(rows) >= limit {
+				more = true
+				return nil
+			}
+			var row eventRow
+			if err := json.Unmarshal(v, &row); err != nil {
+				return err
+			}
+			next = binary.BigEndian.Uint64(k)
+			if row.DeletedAt == 0 {
+				rows = append(rows, row)
+			}
+		}
+		return nil
+	})
+	if err == nil {
+		out, err = s.locks(rows)
+	}
+	return
+}
+
+func (s *store) headersOf(ids []string) ([]core.Header, error) {
+	var rows []eventRow
+	err := s.db.View(func(tx *bolt.Tx) error {
+		for _, id := range ids {
+			cur := tx.Bucket(bByID).Get([]byte(id))
+			if cur == nil {
+				continue
+			}
+			var row eventRow
+			if _, err := get(tx.Bucket(bEvents), string(cur), &row); err != nil {
+				return err
+			}
+			if row.DeletedAt == 0 {
+				rows = append(rows, row)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return s.locks(rows)
+}
+
+func (s *store) locks(rows []eventRow) ([]core.Header, error) {
+	out := []core.Header{}
+	add := func(id, path string) error {
+		f, err := os.Open(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil // deleted in the meantime
+		} else if err != nil {
+			return err
+		}
+		defer f.Close()
+		h, err := core.ReadHeader(f)
+		if err != nil {
+			return nil // not something the app has made, so there is nothing to open
+		}
+		out = append(out, core.Header{ID: id, H: h})
+		return nil
+	}
+	for _, row := range rows {
+		if err := add(row.ID, s.eventPath(row.ID)); err != nil {
+			return nil, err
+		}
+		for _, b := range row.Blobs {
+			if err := add(b, s.blobPath(b)); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return out, nil
 }

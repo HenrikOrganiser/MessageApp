@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -25,7 +26,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 /** Asks for the fingerprint or PIN, so that someone who picks up this phone can't do it. */
-private fun confirmOwner(activity: Activity, title: String, done: () -> Unit) {
+fun confirmOwner(activity: Activity, title: String, done: () -> Unit) {
     val allowed = BIOMETRIC_WEAK or DEVICE_CREDENTIAL
     // A phone without a lock has nothing to ask for.
     if (activity.getSystemService(BiometricManager::class.java).canAuthenticate(allowed) != BiometricManager.BIOMETRIC_SUCCESS) return done()
@@ -37,7 +38,7 @@ private fun confirmOwner(activity: Activity, title: String, done: () -> Unit) {
 
 /** The button that shuts out the other person's phone, and how that went. */
 @Composable
-fun LostPhone(app: App, space: Space) {
+fun LostPhone(app: App, space: Space, newPhone: () -> Unit) {
     val out by space.shutOut.collectAsState()
     val changes by space.changes.collectAsState()
     val activity = LocalActivity.current ?: return
@@ -53,6 +54,7 @@ fun LostPhone(app: App, space: Space) {
             else "New messages can’t be opened on it. The Pi hasn’t been reached yet, and shuts the phone out as soon as it is.",
             style = small, color = grey,
         )
+        if (told) Button(newPhone) { Text("Connect $name’s new phone") }
         return
     }
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -66,7 +68,7 @@ fun LostPhone(app: App, space: Space) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("It can’t send or fetch anything more, and new messages can’t be opened on it.")
                 Text("What is already on that phone stays there, behind its screen lock.")
-                Text("This can’t be undone, and this version can’t connect a new phone yet. Until an update can, you can read this chat here but not write in it.")
+                Text("It can’t be let in again, but $name can join on a new phone and get the whole chat.")
             }
         },
         confirmButton = {

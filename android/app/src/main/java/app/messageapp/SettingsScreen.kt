@@ -13,6 +13,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -85,7 +86,9 @@ fun SettingsScreen(app: App, onBack: () -> Unit) {
 
     if (page != null) {
         BackHandler { page = null }
-        if (page == "notes") NotesPage("Change notes", { page = null }) { ChangeNotesList() }
+        if (page == "mine" || page == "theirs") NewPhonePage(app.main, page == "mine") { page = null }
+        else if (page == "test") test?.let { NewPhonePage(it, false) { page = null } }
+        else if (page == "notes") NotesPage("Change notes", { page = null }) { ChangeNotesList() }
         else NotesPage(DataNotes.TITLE, { page = null }) { DataNotesList() }
         return
     }
@@ -100,7 +103,9 @@ fun SettingsScreen(app: App, onBack: () -> Unit) {
                 if (phase == Phase.Ready) {
                     Text("You are ${app.main.myName}, and you write with ${app.main.otherName}.")
                     Text(linkText(link, app.main.waiting()), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                    LostPhone(app, app.main)
+                    val leaving by app.main.leaving.collectAsState()
+                    LostPhone(app, app.main) { page = "theirs" }
+                    TextButton({ page = "mine" }, contentPadding = PaddingValues(0.dp)) { Text(if (leaving) "Moving to a new phone" else "Move to a new phone") }
                 } else Text("Not set up yet.")
             }
             GroupLabel("Privacy")
@@ -158,7 +163,7 @@ fun SettingsScreen(app: App, onBack: () -> Unit) {
                     }
                     RowDivider()
                     Column(Modifier.padding(horizontal = edge, vertical = 8.dp), Arrangement.spacedBy(4.dp)) {
-                        LostPhone(app, space)
+                        LostPhone(app, space) { page = "test" }
                         Text("To start again, switch the test partner off and on.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }

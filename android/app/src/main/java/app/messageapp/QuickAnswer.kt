@@ -17,7 +17,7 @@ class QuickAnswer : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val app = App.of(context)
         val space = app.spaces().firstOrNull { it.name == intent.getStringExtra("space") } ?: return
-        if (space.shutOut.value) return
+        if (space.shutOut.value || space.leaving.value) return
         val about = intent.getStringExtra("about") ?: return
         val words = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(WORDS)?.toString()?.trim()?.take(20_000)
         val done = goAsync()

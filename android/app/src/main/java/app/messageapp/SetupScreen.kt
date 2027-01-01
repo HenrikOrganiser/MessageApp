@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -39,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.messageapp.go.core.Core
@@ -108,6 +110,7 @@ fun SetupScreen(app: App, space: Space, tabs: @Composable () -> Unit, onSettings
                     QrImage(remember { space.cardCode() })
                     Button({ work { space.finish() } }, Modifier.fillMaxWidth()) { Text("Done") }
                 }
+                Phase.Arriving -> Arriving(space)
                 Phase.Ready -> {}
             }
             if (busy) CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
@@ -125,10 +128,10 @@ private fun ColumnScope.Welcome(name: String, onName: (String) -> Unit, busy: Bo
     Text("Everything is locked on your phone before it is sent. Only your two phones, and the recovery key on paper, can open it.", style = MaterialTheme.typography.bodyMedium)
     OutlinedTextField(
         name, { onName(it.take(40)) }, Modifier.fillMaxWidth(), label = { Text("Your name") }, singleLine = true, shape = RoundedCornerShape(18.dp), colors = fieldColours(),
-        supportingText = { Text("Only shown on the other phone.") },
+        supportingText = { Text("Only shown on the other phone. Leave it empty if the code is from a phone that is already in the chat.") },
         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
     )
-    Button(scan, Modifier.fillMaxWidth(), enabled = name.isNotBlank() && !busy) { Text("Scan the setup code") }
+    Button(scan, Modifier.fillMaxWidth(), enabled = !busy) { Text("Scan the setup code") }
     if (offerTest) PlainCard {
         Text("Just want to try it?", style = MaterialTheme.typography.titleMedium)
         Text("Chat with a test partner that lives inside this phone. Nobody else sees it, and you can remove it whenever you like.", style = MaterialTheme.typography.bodyMedium)
@@ -164,8 +167,33 @@ private fun ColumnScope.Recovery(done: (String) -> Unit) {
     }
 }
 
+/** This phone takes over from an old one, and the history is on its way. */
 @Composable
-private fun ColumnScope.QrImage(text: String) {
+private fun ColumnScope.Arriving(space: Space) {
+    val part by space.arrived.collectAsState()
+    val link by space.link.collectAsState()
+    val view = LocalView.current
+    DisposableEffect(Unit) {
+        view.keepScreenOn = true
+        onDispose { view.keepScreenOn = false }
+    }
+    Title("Fetching your chat")
+    PlainCard {
+        Text(
+            when {
+                link == Link.Removed -> "This phone isn’t let in any more. Ask for a new code, or remove the app and install it again."
+                link == Link.Down -> "The Pi can’t be reached. This goes on by itself when it can."
+                part == null -> "Waiting for the other phone to pass on the history. Keep its page open."
+                else -> "${(part!! * 100).toInt()}%"
+            },
+        )
+        part?.let { LinearProgressIndicator({ it }, Modifier.fillMaxWidth()) } ?: LinearProgressIndicator(Modifier.fillMaxWidth())
+        Text("Photos and files are fetched when you look at them.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+fun ColumnScope.QrImage(text: String) {
     val picture = remember(text) { Qr.draw(text) }
     Image(picture, "Setup code", Modifier.size(300.dp).align(Alignment.CenterHorizontally), filterQuality = FilterQuality.None)
 }

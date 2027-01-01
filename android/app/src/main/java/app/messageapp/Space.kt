@@ -30,7 +30,15 @@ import java.io.IOException
 import java.io.RandomAccessFile
 import java.util.concurrent.ConcurrentHashMap
 
-enum class Phase { New, Recovery, Invite, ShowCard, Ready }
+enum class Phase { New, Recovery, Invite, ShowCard, Arriving, Ready }
+
+/** How it goes with letting in a new phone. */
+sealed interface Help {
+    class Code(val text: String) : Help
+    data object Sending : Help
+    data object NoPi : Help
+    data object Sent : Help
+}
 
 enum class Link { Unknown, Up, Down, Removed }
 
@@ -91,6 +99,7 @@ class Space(private val app: App, val name: String) {
     private val recovery get() = store["recovery"]!!
     private val myCard get() = JSONObject(store["card"]!!)
     private val device get() = myCard.getString("d")
+    private val person get() = myCard.getString("p")
 
     val myName: String get() = store["card"]?.let { JSONObject(it).getString("n") } ?: ""
     val otherName: String
@@ -174,11 +183,15 @@ class Space(private val app: App, val name: String) {
     fun begin(code: String, myName: String) {
         val s = JSONObject(Core.decodeSetup(code))
         if (!s.has("u") || !s.has("c")) throw IOException("This code belongs to the other step. Scan the one shown by the Pi or by the other phone.")
+        val who = s.optJSONObject("w") // for a new phone of someone who is already in the chat
+        if (who == null && myName.isBlank()) throw IOException("Write your name first, and scan the code again.")
+        if (who != null && !lock.possible) throw IOException("Give this phone a screen lock first, and scan the code again. Hidden text is opened with it.")
         store.tx {
             if (store["code"] != s.getString("c")) {
                 val id = Core.newIdentity()
                 store["identity"] = id
-                store["card"] = Core.makeCard(id, Core.newID(), myName)
+                store["hidden"] = null
+                store["card"] = Core.makeCard(id, who?.getString("p") ?: Core.newID(), who?.getString("n") ?: myName)
                 store["code"] = s.getString("c")
             }
             store["url"] = s.getString("u").trimEnd('/')
@@ -188,12 +201,20 @@ class Space(private val app: App, val name: String) {
         api = makeApi()
         val card = myCard
         val body = JSONObject().put("code", s.getString("c")).put("person", card.getString("p")).put("age", card.getString("a")).put("sign", card.getString("s"))
-        try {
+        val helper = s.optJSONArray("k")?.optJSONObject(0)
+        if (who != null) body.put("hello", Base64.encodeToString(Core.sealHello(s.getString("s"), helper!!.toString(), card.toString()), Base64.NO_WRAP))
+        val joined = try {
             api!!.json("POST", "/v1/join", body.toString().toByteArray())
         } catch (e: Refused) {
             throw IOException(if (e.code == "code") "This code has already been used or is too old. Ask for a new one." else "The Pi refused the code (${e.code}).")
         }
-        if (s.has("h")) {
+        if (who != null) store.tx {
+            store["chat"] = s.getString("h")
+            store["recovery"] = s.getString("r")
+            store["cards"] = JSONArray().put(helper).put(card).toString()
+            store["joinedAt"] = joined.optLong("cursor").toString()
+            enter(Phase.Arriving)
+        } else if (s.has("h")) {
             val theirs = s.getJSONArray("k")
             store.tx {
                 store["chat"] = s.getString("h")
@@ -256,7 +277,7 @@ class Space(private val app: App, val name: String) {
 
     // --- A lost phone ---
 
-    private fun allOut() = store["cards"]?.let(::JSONArray)?.objects().orEmpty().filter { it.getString("d") != device }.let { o -> o.isNotEmpty() && o.all { it.has(OUT) } }
+    private fun allOut() = store["cards"]?.let(::JSONArray)?.objects().orEmpty().filter { it.getString("p") != person }.let { o -> o.isNotEmpty() && o.all { it.has(OUT) } }
 
     /** True when the other person's phone has been shut out. */
     val shutOut = MutableStateFlow(allOut())
@@ -275,10 +296,15 @@ class Space(private val app: App, val name: String) {
             if (lost.isEmpty()) return@tx
             lost.forEach { it.put(OUT, System.currentTimeMillis()) }
             store["cards"] = JSONArray(all).toString()
-            store["shutOut"] = lost.joinToString(",") { it.getString("d") }
+            tellPiLater(lost.map { it.getString("d") })
+            store["owe"] = null
         }
         shutOut.value = allOut()
         queued()
+    }
+
+    private fun tellPiLater(devices: List<String>) {
+        store["shutOut"] = (store["shutOut"]?.split(",").orEmpty() + devices).distinct().joinToString(",").ifEmpty { null }
     }
 
     private fun tellPi(api: Api) {
@@ -288,7 +314,240 @@ class Space(private val app: App, val name: String) {
         changed()
     }
 
+    // --- Helping a new phone ---
+
+    /** True on the old phone from when the new one has joined. Nothing more is written here then. */
+    val leaving = MutableStateFlow(store["leaving"] != null)
+
+    /** A new phone has joined, but hasn't been sent the history yet. */
+    fun owesHistory() = store["owe"] != null
+
+    /** Unlocks the key for hidden text, so that it can be locked again for the new phone. Null if the person changed their mind. */
+    suspend fun unlockHidden(activity: Activity, title: String): String? = lock.unlock(activity, store["hidden"]!!, title)
+    fun hasHidden() = store["hidden"] != null && lock.works() && store.allHidden().isNotEmpty()
+
+    /**
+     * Lets in a new phone, for the same person ([mine]) or for the other one,
+     * and passes on the history. Goes on until that is done or it is cancelled.
+     */
+    suspend fun helpNewPhone(mine: Boolean, hiddenKey: String?, show: (Help) -> Unit) = withContext(Dispatchers.IO) {
+        val to = store["owe"] ?: letIn(mine, show)
+        var wait = 2_000L
+        while (true) {
+            try {
+                show(Help.Sending)
+                passOn(to, hiddenKey)
+                break
+            } catch (e: IOException) {
+                failed(e)
+                show(Help.NoPi)
+                delay(wait)
+                wait = minOf(wait * 2, 30_000)
+            }
+        }
+        show(Help.Sent)
+    }
+
+    private suspend fun letIn(mine: Boolean, show: (Help) -> Unit): String {
+        val other = theirCards().lastOrNull()
+        val who = JSONObject().put("p", if (mine) person else other!!.getString("p")).put("n", if (mine) myName else other!!.getString("n"))
+        val secret = Core.newID() // only in the code on the screen, never sent to the Pi
+        val s = JSONObject().put("u", store["url"]).put("c", api!!.json("POST", "/v1/invites").getString("code")).put("h", chat).put("r", recovery)
+            .put("k", JSONArray().put(JSONObject(myCard.toString()).apply { remove("h") })).put("s", secret).put("w", who)
+        pushValues?.let { s.put("f", it) }
+        if (isTest) s.put("u", partner!!.url())
+        show(Help.Code(Core.encodeSetup(s.toString())))
+        val until = System.currentTimeMillis() + CODE_LIFE
+        while (System.currentTimeMillis() < until) {
+            delay(1_500)
+            val list = try { api!!.json("GET", "/v1/devices").getJSONArray("devices").objects() } catch (e: Refused) { throw e } catch (_: IOException) { continue }
+            for (d in list) {
+                val hello = d.optString("hello").takeIf { it.isNotEmpty() && it != "null" } ?: continue
+                val card = runCatching { JSONObject(Core.openHello(identity, secret, d.getString("id"), d.getString("person"), Base64.decode(hello, Base64.DEFAULT))) }.getOrNull() ?: continue
+                if (card.getString("p") != who.getString("p")) continue
+                store.tx {
+                    store["cards"] = JSONArray(JSONArray(cards).objects() + card).toString()
+                    store["owe"] = card.getString("d")
+                    if (mine) {
+                        store["leaving"] = card.getString("d")
+                        // The other person's phone only trusts it because this phone says so.
+                        enqueue("phones", true) { put("card", card) }
+                    }
+                }
+                leaving.value = store["leaving"] != null
+                shutOut.value = allOut()
+                queued()
+                return card.getString("d")
+            }
+        }
+        throw IOException("The code is too old now. Go back and make a new one.")
+    }
+
+    private suspend fun passOn(to: String, hiddenKey: String?) {
+        flushing.withLock { flush() } // what was waiting here belongs to the history too
+        val card = JSONArray(cards).objects().first { it.getString("d") == to }
+        val maker = Core.newHistoryMaker(identity, hiddenKey.orEmpty(), card.toString(), cards, recovery)
+        var after = 0L
+        do {
+            val page = api!!.json("GET", "/v1/headers?after=$after")
+            maker.addHeaders(page.getJSONArray("headers").toString().toByteArray())
+            after = page.getLong("next")
+        } while (page.getBoolean("more"))
+        for ((id, key) in store.oldKeys()) maker.addOld(id, key)
+        for ((id, hidden) in store.allHidden()) maker.addHidden(id, hidden)
+        sendKeys(to, maker.bytes())
+        flushing.withLock { flush() }
+    }
+
+    private fun sendKeys(to: String, keys: ByteArray) {
+        val file = seal(keys, JSONArray().put(JSONArray(cards).objects().first { it.getString("d") == to }).toString())
+        val id = Core.newID()
+        store.tx {
+            val seq = enqueue("history", true, id, blobs = listOf(file.getString("id"))) { put("to", to).put("file", file) }
+            store["gave:$id"] = JSONObject().put("seq", seq).put("file", file.getString("id")).toString()
+            if (store["owe"] == to) store["owe"] = null
+        }
+    }
+
+    /** If the move went wrong: the new phone is shut out again, and this one goes on as before. */
+    fun stopLeaving() {
+        val d = store["leaving"] ?: return
+        store.tx {
+            val all = JSONArray(cards).objects()
+            all.first { it.getString("d") == d }.put(OUT, System.currentTimeMillis())
+            store["cards"] = JSONArray(all).toString()
+            tellPiLater(listOf(d))
+            enqueue("phones", true) { put("out", JSONArray().put(d)) }
+            store["leaving"] = null
+            store["owe"] = null
+        }
+        leaving.value = false
+        queued()
+    }
+
+    /** Another phone can't open some messages, because they were sent before it was known here. */
+    private fun answer(to: String, ids: List<String>) {
+        app.scope.launch(Dispatchers.IO) {
+            try {
+                val hs = api!!.json("POST", "/v1/headers", JSONObject().put("ids", JSONArray(ids)).toString().toByteArray()).getJSONArray("headers")
+                val card = JSONArray(cards).objects().first { it.getString("d") == to && !it.has(OUT) }
+                val maker = Core.newHistoryMaker(identity, "", card.toString(), cards, recovery)
+                maker.addHeaders(hs.toString().toByteArray())
+                for (id in ids) store.keyOf(id)?.let { maker.addOld(id, it) }
+                sendKeys(to, maker.bytes())
+                queued()
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                Log.w("keys", "not passed on: ${e.javaClass.simpleName}") // it asks again
+            }
+        }
+    }
+
+    // --- Being the new phone ---
+
+    /** How much of the history is in place, from 0 to 1, or null while waiting for the other phone. */
+    val arrived = MutableStateFlow<Float?>(null)
+
+    private suspend fun CoroutineScope.arriveLoop() {
+        var pause = 1_000L
+        while (isActive) {
+            if (phase.value != Phase.Arriving) {
+                delay(300)
+                continue
+            }
+            try {
+                if (store["silent"] == null) waitForHistory()
+                else pulling.withLock {
+                    pull(0)
+                    val now = store["cursor"]!!.toLong()
+                    val end = store["silent"]!!.toLong()
+                    arrived.value = if (end == 0L) 1f else (now.toFloat() / end).coerceAtMost(1f)
+                    if (now >= end) arrive()
+                }
+                link.value = Link.Up
+                pause = 1_000
+            } catch (e: IOException) {
+                if (!isActive) return
+                failed(e)
+                delay(pause)
+                pause = minOf(pause * 2, 20_000)
+            }
+        }
+    }
+
+    private fun waitForHistory() {
+        val answer = api!!.json("GET", "/v1/events?after=${store["joinedAt"]}&wait=25", holdSeconds = 25)
+        for (e in answer.getJSONArray("events").objects()) {
+            val from = e.getString("device")
+            val m = runCatching { JSONObject(Core.openMessage(identity, cards, chat, e.getString("id"), from, Base64.decode(e.getString("data"), Base64.DEFAULT))) }.getOrNull() ?: continue
+            if (m.getString("type") != "history" || m.getString("to") != device) continue
+            val lines = keysIn(m)
+            store.tx {
+                learn(lines)
+                val all = lines.filter { it.startsWith("card ") }.map { JSONObject(it.substring(5)) }.filter { it.getString("d") != device }
+                store["cards"] = JSONArray(all + myCard).toString()
+                store["history"] = JSONObject().put("id", e.getString("id")).put("device", from).put("seq", m.getLong("seq")).toString()
+                store["cursor"] = "0"
+                store["silent"] = e.getLong("cursor").toString()
+            }
+            arrived.value = 0f
+            return
+        }
+        store["joinedAt"] = answer.getLong("next").toString()
+    }
+
+    private fun keysIn(m: JSONObject): List<String> = m.getJSONObject("file").let { f ->
+        String(bytes(f.getString("id"), f.getString("sha256"))).lines().also { File(files, f.getString("id")).delete() }
+    }
+
+    private fun learn(lines: List<String>) = lines.forEach { line ->
+        val part = line.split(" ")
+        if (part.size == 3) when (part[0]) {
+            "key" -> store.keepKey(part[1], part[2])
+            "hidden" -> store.keepHidden(part[1], part[2])
+        }
+    }
+
+    /** Everything is here. This person's old phones are shut out, and this one takes over. */
+    private fun arrive() {
+        store.tx {
+            val history = JSONObject(store["history"]!!)
+            val all = JSONArray(cards).objects()
+            val old = all.filter { it.getString("p") == person && it.getString("d") != device }
+            val still = old.filter { !it.has(OUT) }
+            still.forEach { it.put(OUT, System.currentTimeMillis()) }
+            store["cards"] = JSONArray(all).toString()
+            tellPiLater(still.map { it.getString("d") })
+            enqueue("phones", true) {
+                put("card", myCard).put("ids", JSONArray().put(history.getString("id")))
+                if (old.isNotEmpty()) put("out", JSONArray(old.map { it.getString("d") }))
+            }
+            // The keys have done their work. The other person's phone takes away its own.
+            if (personOf(history.getString("device")) == person) enqueue("delete", true, deletes = listOf(history.getString("id"))) { put("refs", JSONArray().put(history)) }
+            store["silent"] = null
+            store["history"] = null
+            enter(Phase.Ready)
+            ask()
+        }
+        shutOut.value = allOut()
+        queued()
+        Push.start(app)
+        app.scope.launch { app.notifier.refresh() }
+    }
+
+    /** Asks for the keys to what couldn't be opened, from the phone that sent it. */
+    private fun ask() {
+        val aside = store.aside()
+        if (aside.isEmpty()) return
+        // A phone that is no longer used can't answer, but the other person's phone can open the same messages.
+        val helper = theirCards().lastOrNull { !it.has(OUT) }?.getString("d")
+        for ((from, list) in aside.groupBy { if (isOut(it.second)) helper ?: it.second else it.second }) enqueue("ask", true) { put("to", from).put("ids", JSONArray(list.map { it.first })) }
+    }
+
     // --- The test partner ---
+
+    /** The pretend other person gets a new phone. */
+    fun testPartnerScans(code: String) = partner!!.newPhone(code)
 
     var piOff: Boolean
         get() = partner?.off() ?: false
@@ -358,9 +617,9 @@ class Space(private val app: App, val name: String) {
     }
 
     /** Encrypts a file and keeps it on the phone, ready to be uploaded. */
-    private fun seal(plain: ByteArray): JSONObject {
+    private fun seal(plain: ByteArray, to: String = readers): JSONObject {
         val id = Core.newID()
-        val sealed = Core.sealFile(readers, recovery, plain)
+        val sealed = Core.sealFile(to, recovery, plain)
         FileOutputStream(File(files, id)).use { it.write(sealed); it.fd.sync() }
         store["sha:$id"] = Core.shA256(sealed)
         return JSONObject().put("id", id).put("size", plain.size).put("sha256", Core.shA256(plain))
@@ -523,7 +782,7 @@ class Space(private val app: App, val name: String) {
         fetch(id)
         val file = File(files, id)
         try {
-            return Core.openFile(identity, file.readBytes(), sha)
+            return store.keyOf(id)?.let { Core.openOldFile(it, file.readBytes(), sha) } ?: Core.openFile(identity, file.readBytes(), sha)
         } catch (e: Exception) {
             // Damaged on the phone: fetch it again next time, unless this phone still has to send it.
             if (store["sha:$id"] == null) file.delete()
@@ -570,6 +829,11 @@ class Space(private val app: App, val name: String) {
         live = app.scope.launch(Dispatchers.IO) {
             launch { runCatching { prepareHidden() }.onFailure { Log.w("hidden", "no key: ${it.javaClass.simpleName}") } }
             launch { flushLoop() }
+            launch { arriveLoop() }
+            if (phase.value == Phase.Ready && store.aside().isNotEmpty()) {
+                store.tx { ask() }
+                kick.trySend(Unit)
+            }
             launch { pullLoop() }
         }
         kick.trySend(Unit)
@@ -690,11 +954,26 @@ class Space(private val app: App, val name: String) {
         val fetch = mutableListOf<String>()
         store.tx {
             val delivered = mutableListOf<String>()
+            val before = store.aside().size
             for (e in events) receive(e, delivered, fetch)
+            if (phase.value == Phase.Ready && store.aside().size > before) ask()
             store["cursor"] = answer.getLong("next").toString()
             if (delivered.isNotEmpty()) enqueue("receipt", true) { put("state", "delivered").put("ids", JSONArray(delivered)) }
         }
         if (events.isNotEmpty()) {
+            changed()
+            kick.trySend(Unit)
+            app.scope.launch { app.notifier.refresh() }
+        }
+        if (shutOut.value != allOut()) shutOut.value = allOut()
+        while (newKeys.isNotEmpty()) {
+            val lines = keysIn(newKeys.removeFirst())
+            store.tx {
+                learn(lines)
+                val delivered = mutableListOf<String>()
+                for ((id, _, event) in store.aside()) if (store.keyOf(id) != null) receive(JSONObject(event), delivered, fetch)
+                if (delivered.isNotEmpty()) enqueue("receipt", true) { put("state", "delivered").put("ids", JSONArray(delivered)) }
+            }
             changed()
             kick.trySend(Unit)
             app.scope.launch { app.notifier.refresh() }
@@ -704,20 +983,29 @@ class Space(private val app: App, val name: String) {
         return answer.getBoolean("more")
     }
 
+    /** Keys that another phone has sent after this one asked. Filled in and emptied by [pull]. */
+    private val newKeys = ArrayDeque<JSONObject>()
+
     private fun receive(e: JSONObject, delivered: MutableList<String>, fetch: MutableList<String>) {
         val id = e.getString("id")
         val from = e.getString("device")
         if (from == device || store.known(id)) return
+        // What was sent before this phone joined only builds up the chat: no receipts, notifications or downloads.
+        val silent = e.getLong("cursor") <= (store["silent"]?.toLong() ?: 0)
+        val data = Base64.decode(e.getString("data"), Base64.DEFAULT)
         val m = try {
-            JSONObject(Core.openMessage(identity, cards, chat, id, from, Base64.decode(e.getString("data"), Base64.DEFAULT)))
+            JSONObject(store.keyOf(id)?.let { Core.openOldMessage(it, cards, chat, id, from, data) } ?: Core.openMessage(identity, cards, chat, id, from, data))
         } catch (x: Exception) {
             if (x is CancellationException) throw x
+            if (personOf(from) != null && !Core.canOpen(identity, data)) return store.putAside(id, from, e.toString())
             // Never shown as if it came from the other person, and it doesn't stop what comes after it.
             store.insert(Message(id, false, from, 0, "problem", x.message ?: "", e.getLong("at"), Status.Read, null, false, false), null)
             return
         }
         val seq = m.getLong("seq")
         store.arrived(from, seq)
+        store.takeOut(id)
+        val mine = samePerson(from, device)
         val ids = m.optJSONArray("ids")?.let { a -> List(a.length()) { a.getString(it) } }.orEmpty()
         when (m.getString("type")) {
             "text", "photo", "voice", "file" -> {
@@ -725,9 +1013,13 @@ class Space(private val app: App, val name: String) {
                 val voice = m.optJSONObject("voice")
                 val doc = m.optJSONObject("doc")
                 store.insert(
-                    Message(id, false, from, seq, m.getString("type"), m.optString("text"), e.getLong("at"), Status.Delivered, null, false, true, hidden = m.optString("hidden").ifEmpty { null }, reply = m.optString("reply").ifEmpty { null }),
+                    Message(
+                        id, mine, from, seq, m.getString("type"), m.optString("text"), e.getLong("at"), if (mine) Status.Sent else Status.Delivered, null, false, !mine,
+                        hidden = m.optString("hidden").ifEmpty { null }?.let { store.oldHidden(id) ?: it }, reply = m.optString("reply").ifEmpty { null },
+                    ),
                     photo?.toString(), voice?.toString(), doc?.toString(),
                 )
+                if (silent || mine) return
                 delivered += id
                 if (voice != null) fetch += voiceFrom(voice.toString()).fileId
                 if (doc != null) docFrom(doc.toString()).let { if (it.size < AUTO_FETCH) fetch += it.fileId }
@@ -748,9 +1040,13 @@ class Space(private val app: App, val name: String) {
             }
             "reaction" -> store.message(ids.first())?.let { to ->
                 val emoji = m.optString("emoji")
-                store.react(to.id, personOf(from) ?: from, false, emoji, unread = to.mine && emoji.isNotEmpty())
+                store.react(to.id, personOf(from) ?: from, mine, emoji, unread = !silent && !mine && to.mine && emoji.isNotEmpty())
             }
-            "receipt" -> ids.forEach { store.advance(it, if (m.getString("state") == "read") Status.Read else Status.Delivered) }
+            "receipt" -> if (mine) { if (m.getString("state") == "read") store.markRead(ids) } else ids.forEach { store.advance(it, if (m.getString("state") == "read") Status.Read else Status.Delivered) }
+            "saved" -> if (mine) ids.forEach { store.markSaved(it) }
+            "phones" -> if (!silent) phones(from, m, ids)
+            "history" -> if (!silent && m.getString("to") == device) newKeys += m
+            "ask" -> if (!silent && m.getString("to") == device && !isOut(from)) answer(from, ids)
             "delete" -> m.optJSONArray("refs")?.objects().orEmpty().forEach { r ->
                 val old = store.message(r.getString("id"))
                 // Only the sender may delete.
@@ -764,6 +1060,28 @@ class Space(private val app: App, val name: String) {
         }
     }
 
+    private fun isOut(device: String) = JSONArray(cards).objects().firstOrNull { it.getString("d") == device }?.has(OUT) ?: true
+    private fun theirCards() = JSONArray(cards).objects().filter { it.getString("p") != person }
+
+    /** Someone has a new phone, or has stopped using an old one. Each person can only say so about their own. */
+    private fun phones(from: String, m: JSONObject, ids: List<String>) {
+        if (isOut(from)) return
+        val all = JSONArray(cards).objects().toMutableList()
+        val whose = personOf(from)
+        m.optJSONObject("card")?.let { new ->
+            if (new.getString("p") == whose && all.none { it.getString("d") == new.getString("d") }) all += new.apply { remove(OUT) }
+        }
+        val out = m.optJSONArray("out")?.let { a -> List(a.length()) { a.getString(it) } }.orEmpty()
+        all.filter { it.getString("d") in out && it.getString("p") == whose && it.getString("d") != device && !it.has(OUT) }.forEach { it.put(OUT, System.currentTimeMillis()) }
+        store["cards"] = JSONArray(all).toString()
+        // The new phone has used the keys that were sent from here, so they can go.
+        for (id in ids) store["gave:$id"]?.let(::JSONObject)?.let { gave ->
+            enqueue("delete", true, deletes = listOf(id)) { put("refs", JSONArray().put(JSONObject().put("id", id).put("device", device).put("seq", gave.getLong("seq")))) }
+            File(files, gave.getString("file")).delete()
+            store["gave:$id"] = null
+        }
+    }
+
     private fun personOf(device: String) = JSONArray(cards).objects().firstOrNull { it.getString("d") == device }?.getString("p")
 
     private fun samePerson(a: String, b: String) = a == b || (personOf(a) != null && personOf(a) == personOf(b))
@@ -774,6 +1092,7 @@ class Space(private val app: App, val name: String) {
 
     companion object {
         const val MOST_FOUND = 200
+        private const val CODE_LIFE = 29 * 60_000L // the Pi forgets the code after 30 minutes
         private const val OUT = "out" // on the card of a phone that has been shut out
         private const val LIKE = "👍"
         private const val AUTO_FETCH = 6_000_000L

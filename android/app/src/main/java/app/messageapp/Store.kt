@@ -90,6 +90,12 @@ class Store(dir: File) {
             db.execSQL("ALTER TABLE message ADD COLUMN reply TEXT")
             db.version = 6
         }
+        if (db.version == 6) tx {
+            // For a phone that came later: the keys to older messages and files, and what it can't open yet.
+            db.execSQL("CREATE TABLE old(id TEXT PRIMARY KEY, key TEXT, hidden TEXT)")
+            db.execSQL("CREATE TABLE closed(id TEXT PRIMARY KEY, device TEXT NOT NULL, event TEXT NOT NULL)")
+            db.version = 7
+        }
     }
 
     fun close() = db.close()
@@ -203,6 +209,21 @@ class Store(dir: File) {
         db.execSQL("UPDATE message SET gone=2, type='$DELETED', text='', reply=NULL, photo=NULL, voice=NULL, doc=NULL, hidden=NULL, unread=0 WHERE id=?", arrayOf<Any>(id))
         db.execSQL("DELETE FROM reaction WHERE message=?", arrayOf<Any>(id))
     }
+
+    fun keepKey(id: String, key: String) = db.execSQL("INSERT INTO old(id,key) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET key=excluded.key", arrayOf<Any>(id, key))
+    fun keepHidden(id: String, hidden: String) = db.execSQL("INSERT INTO old(id,hidden) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET hidden=excluded.hidden", arrayOf<Any>(id, hidden))
+    /** The keys this phone got when it was new itself, so that they can be passed on again. */
+    fun oldKeys(): List<Pair<String, String>> = query("SELECT id,key FROM old WHERE key IS NOT NULL") { it.getString(0) to it.getString(1) }
+    fun keyOf(id: String): String? = query("SELECT key FROM old WHERE id=?", id) { it.getString(0) }.firstOrNull()
+    fun oldHidden(id: String): String? = query("SELECT hidden FROM old WHERE id=?", id) { it.getString(0) }.firstOrNull()
+
+    /** An event that this phone can't open until another phone has passed on the key. */
+    fun putAside(id: String, device: String, event: String) = db.execSQL("INSERT OR REPLACE INTO closed(id,device,event) VALUES(?,?,?)", arrayOf<Any>(id, device, event))
+    fun aside(): List<Triple<String, String, String>> = query("SELECT id,device,event FROM closed ORDER BY rowid LIMIT 1000") { Triple(it.getString(0), it.getString(1), it.getString(2)) }
+    fun takeOut(id: String) = db.execSQL("DELETE FROM closed WHERE id=?", arrayOf<Any>(id))
+
+    /** Every message with hidden text, and what is hidden in it, still locked. */
+    fun allHidden(): List<Pair<String, String>> = query("SELECT id,hidden FROM message WHERE hidden IS NOT NULL AND gone=0") { it.getString(0) to it.getString(1) }
 
     fun queue(id: String, quiet: Boolean, blobs: List<String>, deletes: List<String>, saved: List<String>, data: ByteArray) {
         db.insertOrThrow("outbox", null, ContentValues().apply {

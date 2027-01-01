@@ -24,6 +24,7 @@ import (
 
 const (
 	maxChunk    = 2 << 20
+	maxJoin     = 16 << 10
 	maxBody     = 1 << 20
 	maxBlob     = core.MaxFile + 1<<20 // encryption adds a little
 	clockWindow = 5 * time.Minute
@@ -68,6 +69,8 @@ func New(dir string, push Pusher) (*Server, error) {
 	s.handle("GET /v1/blobs/{id}", s.getBlob)
 	s.handle("POST /v1/events", s.postEvent)
 	s.handle("GET /v1/events", s.getEvents)
+	s.handle("GET /v1/headers", s.getHeaders)
+	s.handle("POST /v1/headers", s.someHeaders)
 	return s, nil
 }
 
@@ -229,17 +232,20 @@ func (s *Server) join(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The key that signs is itself in the body, so read a small body first.
-	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 4096))
-	var in struct{ Code, Person, Age, Sign string }
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxJoin))
+	var in struct {
+		Code, Person, Age, Sign string
+		Hello                   []byte
+	}
 	if err != nil || json.Unmarshal(raw, &in) != nil || !core.ValidID(in.Person) {
 		fail(w, 400, "body")
 		return
 	}
 	r.Body = io.NopCloser(strings.NewReader(string(raw)))
-	if _, ok := s.checkSigned(w, r, in.Sign, 4096); !ok {
+	if _, ok := s.checkSigned(w, r, in.Sign, maxJoin); !ok {
 		return
 	}
-	d := &device{ID: core.DeviceIDFor(in.Age, in.Sign), Person: in.Person, Sign: in.Sign, JoinedAt: s.now().UnixMilli()}
+	d := &device{ID: core.DeviceIDFor(in.Age, in.Sign), Person: in.Person, Sign: in.Sign, JoinedAt: s.now().UnixMilli(), Hello: in.Hello}
 	ok, err := s.store.join(hashCode(in.Code), d, s.now())
 	if err != nil {
 		s.internal(w, err)
@@ -249,7 +255,7 @@ func (s *Server) join(w http.ResponseWriter, r *http.Request) {
 		fail(w, 403, "code")
 		return
 	}
-	reply(w, 200, map[string]any{"device": d.ID})
+	reply(w, 200, map[string]any{"device": d.ID, "cursor": d.Cursor})
 }
 
 func (s *Server) invite(w http.ResponseWriter, r *http.Request, d *device, _ []byte) {
@@ -282,7 +288,7 @@ func (s *Server) listDevices(w http.ResponseWriter, r *http.Request, d *device, 
 	}
 	out := []map[string]any{}
 	for _, x := range ds {
-		out = append(out, map[string]any{"id": x.ID, "person": x.Person, "joinedAt": x.JoinedAt})
+		out = append(out, map[string]any{"id": x.ID, "person": x.Person, "joinedAt": x.JoinedAt, "hello": x.Hello})
 	}
 	reply(w, 200, map[string]any{"devices": out})
 }
@@ -356,6 +362,37 @@ func (s *Server) getBlob(w http.ResponseWriter, r *http.Request, d *device, _ []
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Cache-Control", "no-store")
 	http.ServeContent(w, r, "", time.Time{}, f)
+}
+
+// getHeaders lists the locks of everything after a cursor, so that a phone can
+// pass the history on to a new phone without fetching all of it.
+func (s *Server) getHeaders(w http.ResponseWriter, r *http.Request, d *device, _ []byte) {
+	after, err := strconv.ParseUint(r.URL.Query().Get("after"), 10, 64)
+	if err != nil {
+		fail(w, 400, "request")
+		return
+	}
+	hs, next, more, err := s.store.headers(after, 500)
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	reply(w, 200, map[string]any{"headers": hs, "next": next, "more": more})
+}
+
+// someHeaders does the same for the events that are asked for.
+func (s *Server) someHeaders(w http.ResponseWriter, r *http.Request, d *device, body []byte) {
+	var in struct{ IDs []string }
+	if json.Unmarshal(body, &in) != nil || len(in.IDs) > 1000 {
+		fail(w, 400, "body")
+		return
+	}
+	hs, err := s.store.headersOf(in.IDs)
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	reply(w, 200, map[string]any{"headers": hs})
 }
 
 type eventIn struct {

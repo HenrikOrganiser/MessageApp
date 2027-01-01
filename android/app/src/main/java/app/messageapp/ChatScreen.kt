@@ -327,6 +327,7 @@ fun ChatScreen(space: Space, tabs: @Composable () -> Unit, onCamera: () -> Unit,
     }
 
     val out by space.shutOut.collectAsState()
+    val leaving by space.leaving.collectAsState()
     Scaffold(topBar = {
         Column {
             TopBar(space.otherName, linkText(link, counts.first), onSettings = onSettings, onTitle = { about = true }, below = tabs)
@@ -366,9 +367,11 @@ fun ChatScreen(space: Space, tabs: @Composable () -> Unit, onCamera: () -> Unit,
                     Text("Say hello. Everything you send is locked on this phone before it is sent.", Modifier.fillMaxWidth().padding(32.dp), textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            if (out) BottomBar {
+            if (out || leaving) BottomBar {
                 Text(
-                    "${space.otherName}’s phone is shut out. You can still read everything here.", Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 20.dp),
+                    if (!leaving) "${space.otherName}’s phone is shut out. You can still read everything here."
+                    else if (link == Link.Removed) "You have moved to a new phone, so write there instead."
+                    else "You are moving to a new phone. See Settings.", Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 20.dp),
                     textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else BottomBar {
