@@ -96,6 +96,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -163,6 +164,15 @@ fun ChatScreen(space: Space, tabs: @Composable () -> Unit, onCamera: () -> Unit,
     val onChat = viewing == null && !about
     val picked by space.picked.collectAsState()
     var original by remember(space) { mutableStateOf(false) }
+    // A letter that is on its way when the message is sent still belongs to the old text, and would bring all of it back.
+    var justSent by remember(space.name) { mutableStateOf(false) }
+    LaunchedEffect(justSent) {
+        if (justSent) {
+            repeat(2) { withFrameNanos { } }
+            justSent = false
+        }
+    }
+    var unfolded by remember(space.name) { mutableStateOf(false) } // the buttons beside the box, while something is written
     var field by rememberSaveable(space.name, stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
     val text = field.text
     /** The parts of the draft that will be sent as hidden text. */
@@ -399,27 +409,37 @@ fun ChatScreen(space: Space, tabs: @Composable () -> Unit, onCamera: () -> Unit,
                     return@BottomBar
                 }
                 Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp), Arrangement.spacedBy(4.dp), Alignment.Bottom) {
-                    IconButton({ pick.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }, Modifier.size(42.dp, 56.dp)) {
-                        Icon(painterResource(R.drawable.ic_photo), "Choose photos", tint = MaterialTheme.colorScheme.primary)
+                    // While something is written the box needs the width more, so the buttons fold into one.
+                    val attach = @Composable {
+                        IconButton({ pickFiles.launch(arrayOf("*/*")) }, Modifier.size(42.dp, 56.dp)) { Icon(painterResource(R.drawable.ic_attach), "Attach files", tint = MaterialTheme.colorScheme.primary) }
                     }
-                    IconButton(onCamera, Modifier.size(42.dp, 56.dp)) {
-                        Icon(painterResource(R.drawable.ic_camera), "Take a photo", tint = MaterialTheme.colorScheme.primary)
+                    if (text.isNotBlank() && !unfolded) IconButton({ unfolded = true }, Modifier.size(36.dp, 56.dp)) {
+                        Icon(painterResource(R.drawable.ic_add), "Photos, camera and files", tint = MaterialTheme.colorScheme.primary)
+                    } else {
+                        IconButton({ pick.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }, Modifier.size(42.dp, 56.dp)) {
+                            Icon(painterResource(R.drawable.ic_photo), "Choose photos", tint = MaterialTheme.colorScheme.primary)
+                        }
+                        IconButton(onCamera, Modifier.size(42.dp, 56.dp)) {
+                            Icon(painterResource(R.drawable.ic_camera), "Take a photo", tint = MaterialTheme.colorScheme.primary)
+                        }
+                        if (text.isNotBlank()) attach()
                     }
                     OutlinedTextField(
                         field, { new ->
                             val now = if (Hidden.MARK in new.text) TextFieldValue(Hidden.clean(new.text)) else new
-                            if (now.text.length <= 20_000) {
+                            if (now.text.length <= 20_000 && !justSent) {
                                 covered = Hidden.edited(field.text, now.text, now.selection.end, covered)
+                                if (now.text != field.text) unfolded = false
                                 field = now
                             }
-                        }, Modifier.weight(1f).focusRequester(typing), visualTransformation = Cover(covered, MaterialTheme.colorScheme.secondaryContainer), placeholder = { Text("Message") }, maxLines = 6, shape = RoundedCornerShape(28.dp), colors = fieldColours(),
+                        }, Modifier.weight(1f).focusRequester(typing), visualTransformation = Cover(covered, MaterialTheme.colorScheme.secondaryContainer), placeholder = { Text("Message") }, maxLines = 10, shape = RoundedCornerShape(28.dp), colors = fieldColours(),
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                         trailingIcon = if (text.isNotBlank()) ({
                             IconButton({ ifHideable { covered = Hidden.toggle(field.text, field.selection.start, field.selection.end, covered) } }) {
                                 Icon(painterResource(R.drawable.ic_hide), "Hide the selected text, or all of it", tint = if (covered.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary)
                             }
                         }) else ({
-                            IconButton({ pickFiles.launch(arrayOf("*/*")) }) { Icon(painterResource(R.drawable.ic_attach), "Attach files", tint = MaterialTheme.colorScheme.primary) }
+                            attach()
                         }),
                     )
                     if (text.isBlank() && picked.isEmpty() && pickedFiles.isEmpty()) FilledIconButton({ askMicrophone.launch(Manifest.permission.RECORD_AUDIO) }, Modifier.size(56.dp)) {
@@ -436,6 +456,7 @@ fun ChatScreen(space: Space, tabs: @Composable () -> Unit, onCamera: () -> Unit,
                         replyTo = null
                         space.pickedFiles.value = emptyList()
                         field = TextFieldValue("")
+                        justSent = true
                         covered = emptyList()
                         space.picked.value = emptyList()
                         original = false // back to reduced after each send

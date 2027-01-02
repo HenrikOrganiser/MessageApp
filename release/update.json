@@ -1,7 +1,7 @@
 {
-  "versionCode": 13,
-  "versionName": "0.13",
-  "notes": "\u2022 Move to a new phone: Settings, under Your chat. The new phone scans one code from the old one, and gets the whole chat with photos, files, reactions and hidden text. Nothing old shows up as new, and lines that say \u201cMessage deleted\u201d don\u2019t come along.\n\u2022 If a phone was lost and is shut out, the same person can join again on a new phone with a code from the other person's phone, and gets the whole chat too.\n\u2022 Messages that wait on the old phone are sent first. The old phone is shut out when the new one has everything.\n\u2022 The phone that helps passes on a key for each old message and file, encrypted for the new phone only. That list is removed from the Pi when the new phone has used it. No phone gives away its own keys.\n\u2022 Try it with the test partner: shut out its phone at the bottom of Settings, and then connect its new one.",
-  "file": "MessageApp-0.13.apk",
-  "sha256": "d9a6997708e2bd1520188ac88dd26c1cbbc31fdeabb169b9bd7193e66f4c6ba8"
+  "versionCode": 14,
+  "versionName": "0.14",
+  "notes": "\u2022 The box you write in is wider while you type. The buttons beside it fold into a +, which brings them back. The box also grows to ten lines instead of six.\n\u2022 Fixed: if you typed a letter just as you tapped Send, the text could stay in the box after it was sent.",
+  "file": "MessageApp-0.14.apk",
+  "sha256": "aaf8d89d2ea0ac25566721a5dc2cbc09ed48aae48a6e7279e51f3f81fde09e4f"
 }

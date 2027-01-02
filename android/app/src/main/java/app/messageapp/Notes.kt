@@ -21,6 +21,10 @@ class Release(val version: String, val date: LocalDate, notes: List<String>) {
  */
 object ChangeNotes {
     val all = listOf(
+        release("0.14", "2027-01-02",
+            "The box you write in is wider while you type. The buttons beside it fold into a +, which brings them back. The box also grows to ten lines instead of six.",
+            "Fixed: if you typed a letter just as you tapped Send, the text could stay in the box after it was sent.",
+        ),
         release("0.13", "2027-01-01",
             "Move to a new phone: Settings, under Your chat. The new phone scans one code from the old one, and gets the whole chat with photos, files, reactions and hidden text. Nothing old shows up as new, and lines that say “Message deleted” don’t come along.",
             "If a phone was lost and is shut out, the same person can join again on a new phone with a code from the other person's phone, and gets the whole chat too.",
